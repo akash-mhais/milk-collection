@@ -7,6 +7,8 @@ A milk collection register for small dairies and collection centres. It runs in 
 - Farmer passbook with running balance
 - Bills for 10-day, 15-day or monthly cycles: milk amount minus advances, deductions and payments
 - WhatsApp slips, bills and statements
+- Rate table by fat, per-litre bonus, feed and product sales deducted from bills
+- Shift report, payment register, UPI payment link, SMS or WhatsApp slips
 - Expenses, milk sales and a profit report, with CSV export
 - English, Hindi, Marathi and Gujarati; light and dark themes
 
@@ -26,7 +28,7 @@ Upload the whole folder, unchanged, to any static host that serves over HTTPS (N
 
 The live copy at https://akash-mhais.github.io/milk-collection/ is served from the `gh-pages` branch: push every change to both `main` and `gh-pages`.
 
-After changing any file, bump `CACHE` in `sw.js` (for example `milk-collection-v6`) so installed phones pick up the new version.
+After changing any file, bump `CACHE` in `sw.js` (for example `milk-collection-v7`) so installed phones pick up the new version.
 
 ## Where the data lives
 
