@@ -40,7 +40,8 @@ const I18N = {
     rateChart: 'Rate chart', rateMode: 'Rate method', modeFixed: 'Fixed rate per litre', modeFat: 'Fat × rate', modeFatSnf: 'Fat × rate + SNF × rate',
     fixedRate: '₹ per litre', fatRate: '₹ per fat point', snfRate: '₹ per SNF point', example: 'Example',
     settingsSaved: 'Settings saved.', deleteAll: 'Delete all data', deleteAllPrompt: 'Type DELETE to erase all data on this device.',
-    dataNote: 'All data is stored in this browser on this device. Download a backup regularly.'
+    dataNote: 'All data is stored in this browser on this device. Download a backup regularly.',
+    home: 'Home', todayColl: 'Today\'s collection', last7: 'Last 7 days', pending: 'Not yet poured', allDone: 'Everyone has poured for this session.', poured: 'Farmers poured', avgFat: 'Average fat', newEntry: 'New entry', recent: 'Recent entries', thisCycle: 'This cycle', lastCycle: 'Last cycle', thisMonth: 'This month', all: 'All', due: 'Due', theme: 'Appearance', themeAuto: 'Automatic', themeLight: 'Light', themeDark: 'Dark', codeOrName: 'Farmer code or name', last: 'Last time', topFarmers: 'Top farmers', daily: 'Daily collection', back: 'Back', change: 'Change', call: 'Call', acctDesc: 'Advances, payments, expenses and milk sales', reportDesc: 'Profit, daily collection and exports', ratesDesc: 'How the rate is worked out from fat and SNF', backupDesc: 'Save a copy of your data or restore one', settingsDesc: 'Dairy name, language, bill cycle, appearance', noMatch: 'No farmer found.', payFarmer: 'Pay farmer', viewAll: 'View all', setRateHint: 'Tip: set your rate chart in More and the rate will fill in automatically.'
   },
 
   hi: {
@@ -82,7 +83,8 @@ const I18N = {
     rateChart: 'रेट चार्ट', rateMode: 'दर का तरीका', modeFixed: 'प्रति लीटर तय दर', modeFat: 'फैट × दर', modeFatSnf: 'फैट × दर + SNF × दर',
     fixedRate: '₹ प्रति लीटर', fatRate: '₹ प्रति फैट', snfRate: '₹ प्रति SNF', example: 'उदाहरण',
     settingsSaved: 'सेटिंग सेव हो गई।', deleteAll: 'सारा डेटा मिटाएं', deleteAllPrompt: 'इस डिवाइस का सारा डेटा मिटाने के लिए DELETE लिखें।',
-    dataNote: 'सारा डेटा इसी डिवाइस के ब्राउज़र में रहता है। नियमित बैकअप डाउनलोड करें।'
+    dataNote: 'सारा डेटा इसी डिवाइस के ब्राउज़र में रहता है। नियमित बैकअप डाउनलोड करें।',
+    home: 'होम', todayColl: 'आज का संकलन', last7: 'पिछले 7 दिन', pending: 'अभी दूध नहीं आया', allDone: 'इस पाली में सभी का दूध आ गया है।', poured: 'किसान आए', avgFat: 'औसत फैट', newEntry: 'नई एंट्री', recent: 'हाल की एंट्री', thisCycle: 'यह चक्र', lastCycle: 'पिछला चक्र', thisMonth: 'यह महीना', all: 'सभी', due: 'बाकी', theme: 'दिखावट', themeAuto: 'अपने आप', themeLight: 'लाइट', themeDark: 'डार्क', codeOrName: 'किसान कोड या नाम', last: 'पिछली बार', topFarmers: 'शीर्ष किसान', daily: 'रोज़ का संकलन', back: 'वापस', change: 'बदलें', call: 'कॉल', acctDesc: 'एडवांस, भुगतान, खर्च और दूध बिक्री', reportDesc: 'मुनाफ़ा, रोज़ का संकलन और एक्सपोर्ट', ratesDesc: 'फैट और SNF से भाव कैसे निकलेगा', backupDesc: 'डेटा की कॉपी सेव करें या वापस लाएँ', settingsDesc: 'डेयरी का नाम, भाषा, बिल चक्र, दिखावट', noMatch: 'कोई किसान नहीं मिला।', payFarmer: 'किसान को भुगतान', viewAll: 'सभी देखें', setRateHint: 'सुझाव: More में रेट चार्ट सेट करें, भाव अपने आप भर जाएगा।'
   },
 
   mr: {
@@ -124,7 +126,8 @@ const I18N = {
     rateChart: 'दर तक्ता', rateMode: 'दर पद्धत', modeFixed: 'प्रति लिटर ठराविक दर', modeFat: 'फॅट × दर', modeFatSnf: 'फॅट × दर + SNF × दर',
     fixedRate: '₹ प्रति लिटर', fatRate: '₹ प्रति फॅट', snfRate: '₹ प्रति SNF', example: 'उदाहरण',
     settingsSaved: 'सेटिंग्ज सेव्ह झाल्या.', deleteAll: 'सर्व डेटा पुसा', deleteAllPrompt: 'या डिव्हाइसवरील सर्व डेटा पुसण्यासाठी DELETE टाइप करा.',
-    dataNote: 'सर्व डेटा याच डिव्हाइसच्या ब्राउझरमध्ये राहतो. नियमित बॅकअप डाउनलोड करा.'
+    dataNote: 'सर्व डेटा याच डिव्हाइसच्या ब्राउझरमध्ये राहतो. नियमित बॅकअप डाउनलोड करा.',
+    home: 'होम', todayColl: 'आजचे संकलन', last7: 'मागील 7 दिवस', pending: 'अजून दूध आले नाही', allDone: 'या पाळीत सर्वांचे दूध आले आहे.', poured: 'शेतकरी आले', avgFat: 'सरासरी फॅट', newEntry: 'नवीन नोंद', recent: 'अलीकडील नोंदी', thisCycle: 'हे चक्र', lastCycle: 'मागील चक्र', thisMonth: 'हा महिना', all: 'सर्व', due: 'बाकी', theme: 'दिसणे', themeAuto: 'आपोआप', themeLight: 'लाइट', themeDark: 'डार्क', codeOrName: 'शेतकरी कोड किंवा नाव', last: 'मागील वेळी', topFarmers: 'अव्वल शेतकरी', daily: 'दैनिक संकलन', back: 'मागे', change: 'बदला', call: 'कॉल', acctDesc: 'ॲडव्हान्स, पेमेंट, खर्च आणि दूध विक्री', reportDesc: 'नफा, दैनिक संकलन आणि एक्सपोर्ट', ratesDesc: 'फॅट आणि SNF वरून दर कसा ठरतो', backupDesc: 'डेटाची प्रत सेव्ह करा किंवा परत आणा', settingsDesc: 'डेअरीचे नाव, भाषा, बिल चक्र, दिसणे', noMatch: 'शेतकरी सापडला नाही.', payFarmer: 'शेतकऱ्याला पेमेंट', viewAll: 'सर्व पहा', setRateHint: 'सूचना: More मध्ये दर तक्ता सेट करा, दर आपोआप भरला जाईल.'
   },
 
   gu: {
@@ -166,6 +169,7 @@ const I18N = {
     rateChart: 'ભાવ ચાર્ટ', rateMode: 'ભાવની રીત', modeFixed: 'પ્રતિ લિટર નક્કી ભાવ', modeFat: 'ફેટ × ભાવ', modeFatSnf: 'ફેટ × ભાવ + SNF × ભાવ',
     fixedRate: '₹ પ્રતિ લિટર', fatRate: '₹ પ્રતિ ફેટ', snfRate: '₹ પ્રતિ SNF', example: 'ઉદાહરણ',
     settingsSaved: 'સેટિંગ સેવ થઈ.', deleteAll: 'બધો ડેટા ભૂંસો', deleteAllPrompt: 'આ ડિવાઇસનો બધો ડેટા ભૂંસવા DELETE લખો.',
-    dataNote: 'બધો ડેટા આ જ ડિવાઇસના બ્રાઉઝરમાં રહે છે. નિયમિત બેકઅપ ડાઉનલોડ કરો.'
+    dataNote: 'બધો ડેટા આ જ ડિવાઇસના બ્રાઉઝરમાં રહે છે. નિયમિત બેકઅપ ડાઉનલોડ કરો.',
+    home: 'હોમ', todayColl: 'આજનું સંકલન', last7: 'છેલ્લા 7 દિવસ', pending: 'હજી દૂધ આવ્યું નથી', allDone: 'આ પાળીમાં બધાનું દૂધ આવી ગયું છે.', poured: 'ખેડૂતો આવ્યા', avgFat: 'સરેરાશ ફેટ', newEntry: 'નવી એન્ટ્રી', recent: 'તાજેતરની એન્ટ્રી', thisCycle: 'આ ચક્ર', lastCycle: 'પાછલું ચક્ર', thisMonth: 'આ મહિનો', all: 'બધા', due: 'બાકી', theme: 'દેખાવ', themeAuto: 'આપોઆપ', themeLight: 'લાઇટ', themeDark: 'ડાર્ક', codeOrName: 'ખેડૂત કોડ અથવા નામ', last: 'છેલ્લી વાર', topFarmers: 'ટોચના ખેડૂતો', daily: 'દૈનિક સંકલન', back: 'પાછા', change: 'બદલો', call: 'કૉલ', acctDesc: 'એડવાન્સ, ચુકવણી, ખર્ચ અને દૂધ વેચાણ', reportDesc: 'નફો, દૈનિક સંકલન અને એક્સપોર્ટ', ratesDesc: 'ફેટ અને SNF પરથી ભાવ કેવી રીતે નક્કી થાય', backupDesc: 'ડેટાની નકલ સાચવો અથવા પાછી લાવો', settingsDesc: 'ડેરીનું નામ, ભાષા, બિલ ચક્ર, દેખાવ', noMatch: 'કોઈ ખેડૂત મળ્યો નથી.', payFarmer: 'ખેડૂતને ચુકવણી', viewAll: 'બધું જુઓ', setRateHint: 'સૂચન: More માં રેટ ચાર્ટ સેટ કરો, ભાવ આપોઆપ ભરાશે.'
   }
 };

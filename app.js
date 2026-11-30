@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline web app. All data lives in this browser (localStorage). */
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '2.0.0';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -24,7 +24,7 @@ const EXP_CATS = ['transport', 'electricity', 'labour', 'equipment', 'feed', 'ot
 const blankRates = () => ({ mode: 'fixed', fixed: '', fatRate: '', snfRate: '' });
 const blankDb = () => ({
   v: 2,
-  settings: { dairyName: '', lang: 'en', billDays: 10, lastBackup: '', rates: { cow: blankRates(), buffalo: blankRates() } },
+  settings: { dairyName: '', lang: 'en', theme: 'auto', billDays: 10, lastBackup: '', rates: { cow: blankRates(), buffalo: blankRates() } },
   farmers: [], milk: [], txns: [], expenses: [], sales: []
 });
 
@@ -36,6 +36,7 @@ function normalize(obj) {
     buffalo: { ...blankRates(), ...(obj.settings?.rates?.buffalo || {}) }
   };
   if (!I18N[out.settings.lang]) out.settings.lang = 'en';
+  if (!['auto', 'light', 'dark'].includes(out.settings.theme)) out.settings.theme = 'auto';
   for (const k of ['farmers', 'milk', 'txns', 'expenses', 'sales']) if (!Array.isArray(out[k])) out[k] = [];
   return out;
 }
@@ -74,10 +75,9 @@ const fdate = s => s ? new Intl.DateTimeFormat(locale(), { day: 'numeric', month
 const fday = s => s ? new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short' }).format(toDate(s)) : '';
 
 const ui = {
-  tab: 'entry', date: today(), session: new Date().getHours() < 13 ? 'M' : 'E',
+  tab: 'home', sub: '', fFilter: 'all', date: today(), session: new Date().getHours() < 13 ? 'M' : 'E',
   editMilk: null, rateTouched: false, search: '', acct: 'txn',
-  billFrom: '', billTo: '', repFrom: '', repTo: '', form: null, lastSlip: null,
-  open: new Set(['report'])
+  billFrom: '', billTo: '', repFrom: '', repTo: '', form: null, lastSlip: null
 };
 
 /* ---------- domain ---------- */
@@ -187,9 +187,84 @@ const balHtml = b => `<span class="num${b < 0 ? ' neg' : ''}">${money(Math.abs(b
 const empty = (icon, text, extra = '') => `<div class="empty"><span class="bubble">${ic(icon)}</span><span>${esc(text)}</span>${extra}</div>`;
 const metric = (label, value) => `<div><span class="lbl">${esc(label)}</span><b class="num">${value}</b></div>`;
 
+/* ---------- shared view parts ---------- */
+const initials = n => String(n || '?').trim().split(/\s+/).slice(0, 2).map(w => [...w][0] || '').join('').toUpperCase();
+const avatar = f => `<span class="avatar${f?.type === 'buffalo' ? ' alt' : ''}" aria-hidden="true">${esc(initials(f?.name))}</span>`;
+const addDays = (s, n) => { const d = toDate(s); d.setDate(d.getDate() + n); return ymd(d); };
+const back = () => `<button class="back" data-act="sub" data-v="">${ic('arrow-left')}${esc(t('more'))}</button>`;
+const chipBtn = (act, v, label, on) => `<button class="chip${on ? ' on' : ''}" data-act="${act}" data-v="${v}" aria-pressed="${!!on}">${esc(label)}</button>`;
+
+/** Stacked morning/evening bars for each day from `from` to `to` (at most 31 days). */
+function chart(from, to) {
+  const days = [];
+  for (let d = to; d >= from && days.length < 31; d = addDays(d, -1)) days.unshift(d);
+  if (!days.length) return '';
+  const tot = {};
+  for (const m of db.milk) if (m.date >= days[0] && m.date <= to) { const k = m.date + m.session; tot[k] = (tot[k] || 0) + num(m.qty); }
+  const items = days.map(d => ({ d, m: tot[d + 'M'] || 0, e: tot[d + 'E'] || 0 }));
+  const max = Math.max(1, ...items.map(x => x.m + x.e));
+  const wd = new Intl.DateTimeFormat(locale(), { weekday: 'short' });
+  const dense = items.length > 10;
+  return `<div class="chart${dense ? ' dense' : ''}">${items.map(x => `
+    <div class="col${x.d === today() ? ' on' : ''}" title="${esc(fday(x.d))}: ${qtyf(x.m + x.e)} L">
+      <span class="val num">${!dense && x.m + x.e ? Math.round(x.m + x.e) : ''}</span>
+      <div class="bars"><i class="e" style="height:${(x.e / max * 100).toFixed(1)}%"></i><i class="m" style="height:${(x.m / max * 100).toFixed(1)}%"></i></div>
+      <small>${esc(dense ? (n => n === 1 || n % 5 === 0 ? String(n) : '')(toDate(x.d).getDate()) : wd.format(toDate(x.d)))}</small></div>`).join('')}</div>
+    <div class="legend"><span><i class="m"></i>${esc(t('morning'))}</span><span><i class="e"></i>${esc(t('evening'))}</span></div>`;
+}
+const milkRow = (m, act = 'editMilk') => { const f = farmerById(m.farmer); return `
+  <li class="tap${m.id === ui.editMilk ? ' sel' : ''}" data-act="${act}" data-id="${m.id}"><span class="code num">${esc(f?.code ?? '?')}</span>
+    <div class="grow"><b>${esc(f?.name ?? '—')}</b><small class="num">${qtyf(m.qty)} L${m.fat ? ' · ' + esc(t('fat')) + ' ' + esc(m.fat) : ''}${m.snf ? ' · ' + esc(t('snf')) + ' ' + esc(m.snf) : ''} · ${money(m.rate)}</small></div>
+    <div class="amt num">${money(m.amount)}</div></li>`; };
+const pendingFor = (date, session) => { const done = new Set(db.milk.filter(m => m.date === date && m.session === session).map(m => m.farmer)); return [...db.farmers].sort(codeSort).filter(f => !done.has(f.id)); };
+const pendingHtml = (pend, limit) => pend.length
+  ? `<div class="chips wrap">${pend.slice(0, limit).map(f => `<button class="chip" data-act="pick" data-id="${f.id}"><b class="num">${esc(f.code)}</b>${esc(f.name)}</button>`).join('')}${pend.length > limit ? `<span class="chip ghost num">+${pend.length - limit}</span>` : ''}</div>`
+  : `<p class="done">${ic('circle-check')}<span>${esc(t('allDone'))}</span></p>`;
+const backupStale = () => db.milk.length > 20 && (!db.settings.lastBackup || (Date.now() - new Date(db.settings.lastBackup).getTime()) > 7 * 864e5);
+const backupNotice = () => backupStale() ? `<div class="notice">${ic('triangle-alert')}<span>${esc(t('backupHint'))}</span><button class="btn btn-sm" data-act="backup">${esc(t('backupNow'))}</button></div>` : '';
+
 /* ---------- views ---------- */
-const TABS = [['entry', 'milk'], ['farmers', 'users'], ['bills', 'receipt-text'], ['accounts', 'wallet'], ['more', 'settings']];
+const TABS = [['home', 'house'], ['entry', 'plus'], ['farmers', 'users'], ['bills', 'receipt-text'], ['more', 'settings']];
 const VIEWS = {};
+
+VIEWS.home = () => {
+  if (!db.farmers.length) {
+    return `<div class="narrow"><div class="card welcome">${empty('droplet', t('noFarmers'),
+      `<button class="btn btn-primary btn-lg" data-act="addFarmer">${ic('user-plus')}${esc(t('addFarmer'))}</button>
+       <button class="btn" data-act="goSub" data-v="rates">${ic('sliders-horizontal')}${esc(t('rateChart'))}</button>`)}</div></div>`;
+  }
+  const tl = db.milk.filter(m => m.date === today());
+  const part = s => { const x = tl.filter(m => m.session === s); return `<div>${ic(s === 'M' ? 'sun' : 'moon')}<span>${esc(sessName(s))}</span><b class="num">${qtyf(sum(x, 'qty'))} L</b><small class="num">${x.length} ${esc(t('entriesCount'))}</small></div>`; };
+  const fatRows = tl.filter(m => num(m.fat) > 0), fatQty = sum(fatRows, 'qty');
+  const avgFat = fatQty ? (fatRows.reduce((s, m) => s + num(m.fat) * num(m.qty), 0) / fatQty).toFixed(1) : '–';
+  const payable = r2(db.farmers.reduce((s, f) => s + Math.max(0, balance(f.id)), 0));
+  const [cf, ct] = cyclePeriod();
+  const cycleAmt = sum(db.milk.filter(m => m.date >= cf && m.date <= ct), 'amount');
+  const sess = new Date().getHours() < 13 ? 'M' : 'E';
+  const pend = pendingFor(today(), sess);
+  const stat = (icon, label, value, act, v) => `<button class="stat" data-act="${act}" data-v="${v}"><span class="stat-ic">${ic(icon)}</span><span class="lbl">${esc(label)}</span><b class="num">${value}</b></button>`;
+  const recent = db.milk.slice(-5).reverse();
+  return `${backupNotice()}
+  <div class="dash"><div>
+    <section class="hero">
+      <div class="hero-top"><span>${esc(t('todayColl'))}</span><span class="num">${tl.length} ${esc(t('entriesCount'))}</span></div>
+      <div class="hero-main"><b class="num">${qtyf(sum(tl, 'qty'))}<small> L</small></b><span class="num">${money(sum(tl, 'amount'))}</span></div>
+      <div class="hero-split">${part('M')}${part('E')}</div>
+      <button class="btn btn-hero" data-act="tab" data-v="entry">${ic('plus')}${esc(t('newEntry'))}</button>
+    </section>
+    <div class="stats">
+      ${stat('users', t('poured'), `${new Set(tl.map(m => m.farmer)).size}<small> / ${db.farmers.length}</small>`, 'tab', 'farmers')}
+      ${stat('droplet', t('avgFat'), avgFat, 'goSub', 'report')}
+      ${stat('wallet', t('totalPayable'), money(payable), 'tab', 'bills')}
+      ${stat('trending-up', t('thisCycle'), money(cycleAmt), 'tab', 'bills')}
+    </div>
+  </div><div>
+    <div class="card"><div class="card-h"><h2>${esc(t('last7'))}</h2></div>${chart(addDays(today(), -6), today())}</div>
+    <div class="card"><div class="card-h"><h2>${esc(t('pending'))} · ${esc(sessName(sess))}</h2><span class="num">${pend.length}</span></div>${pendingHtml(pend, 10)}</div>
+    <div class="card flush"><div class="card-h"><h2>${esc(t('recent'))}</h2></div>
+      ${recent.length ? `<ul class="list">${recent.map(m => milkRow(m, 'openMilk')).join('')}</ul>` : empty('milk', t('noEntries'))}</div>
+  </div></div>`;
+};
 
 VIEWS.entry = () => {
   if (!db.farmers.length) {
@@ -197,81 +272,107 @@ VIEWS.entry = () => {
       `<button class="btn btn-primary" data-act="addFarmer">${ic('user-plus')}${esc(t('addFarmer'))}</button>`)}</div></div>`;
   }
   const list = db.milk.filter(m => m.date === ui.date && m.session === ui.session);
-  const tl = db.milk.filter(m => m.date === today());
-  const stale = db.milk.length > 20 && (!db.settings.lastBackup || (Date.now() - new Date(db.settings.lastBackup).getTime()) > 7 * 864e5);
+  const pend = pendingFor(ui.date, ui.session);
   return `
-  ${stale ? `<div class="notice">${ic('triangle-alert')}<span>${esc(t('backupHint'))}</span><button class="btn btn-sm" data-act="backup">${esc(t('backupNow'))}</button></div>` : ''}
   <div class="split"><div>
-    <div class="card metrics">${metric(`${t('today')} · ${t('litres')}`, qtyf(sum(tl, 'qty')) + ' L')}${metric(`${t('today')} · ${t('amount')}`, money(sum(tl, 'amount')))}</div>
-    <div class="card">
+    <div class="card entry">
+      <div class="datenav">
+        <button class="btn btn-icon" data-act="day" data-v="-1" aria-label="−1">${ic('chevron-left')}</button>
+        <input type="date" id="eDate" value="${ui.date}" max="${today()}" aria-label="${esc(t('date'))}">
+        <button class="btn btn-icon" data-act="day" data-v="1" aria-label="+1"${ui.date >= today() ? ' disabled' : ''}>${ic('chevron-right')}</button>
+      </div>
       <div class="seg" role="group">
-        <button data-act="session" data-v="M" class="${ui.session === 'M' ? 'on' : ''}" aria-pressed="${ui.session === 'M'}">${ic('sun')}${esc(t('morning'))}</button>
-        <button data-act="session" data-v="E" class="${ui.session === 'E' ? 'on' : ''}" aria-pressed="${ui.session === 'E'}">${ic('moon')}${esc(t('evening'))}</button>
+        <button data-act="session" data-v="M" class="m${ui.session === 'M' ? ' on' : ''}" aria-pressed="${ui.session === 'M'}">${ic('sun')}${esc(t('morning'))}</button>
+        <button data-act="session" data-v="E" class="e${ui.session === 'E' ? ' on' : ''}" aria-pressed="${ui.session === 'E'}">${ic('moon')}${esc(t('evening'))}</button>
       </div>
-      <label class="field">${esc(t('date'))}<input type="date" id="eDate" value="${ui.date}" max="${today()}"></label>
-      <div class="row2 pick">
-        <label>${esc(t('code'))}<input id="eCode" inputmode="numeric" autocomplete="off" enterkeyhint="next"></label>
-        <label>${esc(t('farmer'))}<select id="eFarmer">${farmerOptions('')}</select></label>
+      <div class="pick">
+        <label>${esc(t('code'))}<input id="eCode" class="big" inputmode="numeric" autocomplete="off" enterkeyhint="next"></label>
+        <div class="lab"><span>${esc(t('farmer'))}</span>
+          <button type="button" class="pickbtn" data-act="picker"><span id="eFarmerName" class="ph">${esc(t('selectFarmer'))}</span>${ic('search')}</button></div>
       </div>
+      <input type="hidden" id="eFarmer">
+      <p class="last num" id="eLast" hidden></p>
       <div class="row3">
-        <label>${esc(t('litres'))}<input id="eQty" type="number" inputmode="decimal" min="0" step="0.01" enterkeyhint="next" placeholder="0.00"></label>
-        <label>${esc(t('fat'))}<input id="eFat" type="number" inputmode="decimal" min="0" step="0.1" enterkeyhint="next" placeholder="0.0"></label>
-        <label>${esc(t('snf'))}<input id="eSnf" type="number" inputmode="decimal" min="0" step="0.1" enterkeyhint="next" placeholder="0.0"></label>
+        <label>${esc(t('litres'))}<input id="eQty" class="big" type="number" inputmode="decimal" min="0" step="0.01" enterkeyhint="next" placeholder="0.00"></label>
+        <label>${esc(t('fat'))}<input id="eFat" class="big" type="number" inputmode="decimal" min="0" step="0.1" enterkeyhint="next" placeholder="0.0"></label>
+        <label>${esc(t('snf'))}<input id="eSnf" class="big" type="number" inputmode="decimal" min="0" step="0.1" enterkeyhint="next" placeholder="0.0"></label>
       </div>
-      <label class="field">${esc(t('rate'))} (₹)<input id="eRate" type="number" inputmode="decimal" min="0" step="0.01" enterkeyhint="done" placeholder="0.00"></label>
-      <div class="total"><span>${esc(t('amount'))}</span><strong id="eAmt" class="num">₹0.00</strong></div>
+      <div class="payrow">
+        <label>${esc(t('rate'))} (₹)<input id="eRate" class="big" type="number" inputmode="decimal" min="0" step="0.01" enterkeyhint="done" placeholder="0.00"></label>
+        <div class="total"><span>${esc(t('amount'))}</span><strong id="eAmt" class="num">₹0.00</strong></div>
+      </div>
       <div class="notice" id="eWarn" hidden>${ic('triangle-alert')}<span>${esc(t('dupWarn'))}</span></div>
       <button class="btn btn-primary btn-lg" data-act="saveMilk" id="eSave">${ic('check')}${esc(t(ui.editMilk ? 'update' : 'save'))}</button>
       ${ui.editMilk ? `<div class="actions fill"><button class="btn" data-act="cancelEdit">${esc(t('cancel'))}</button><button class="btn btn-danger" data-act="delMilk" data-id="${ui.editMilk}">${ic('trash-2')}${esc(t('delete'))}</button></div>` : ''}
       ${ratesConfigured() ? '' : `<p class="hint">${ic('info')}<span>${esc(t('setRateHint'))}</span></p>`}
     </div>
-  </div>
-  <div class="card">
-    <div class="card-h"><h2>${esc(sessName(ui.session))} · ${esc(fday(ui.date))}</h2>
-      <span class="num">${list.length} ${esc(t('entriesCount'))} · ${qtyf(sum(list, 'qty'))} L · ${money(sum(list, 'amount'))}</span></div>
-    ${list.length ? `<ul class="list">${[...list].reverse().map(m => { const f = farmerById(m.farmer); return `
-      <li class="tap${m.id === ui.editMilk ? ' sel' : ''}" data-act="editMilk" data-id="${m.id}"><span class="code num">${esc(f?.code ?? '?')}</span>
-        <div class="grow"><b>${esc(f?.name ?? '—')}</b><small class="num">${qtyf(m.qty)} L${m.fat ? ' · ' + esc(t('fat')) + ' ' + esc(m.fat) : ''}${m.snf ? ' · ' + esc(t('snf')) + ' ' + esc(m.snf) : ''} · ${money(m.rate)}</small></div>
-        <div class="amt num">${money(m.amount)}</div></li>`; }).join('')}</ul>`
-      : empty('milk', t('noEntries'))}
+  </div><div>
+    <div class="card"><div class="card-h"><h2>${esc(t('pending'))}</h2><span class="num">${pend.length}</span></div>${pendingHtml(pend, 12)}</div>
+    <div class="card flush">
+      <div class="card-h"><h2>${esc(sessName(ui.session))} · ${esc(fday(ui.date))}</h2>
+        <span class="num">${list.length} · ${qtyf(sum(list, 'qty'))} L · ${money(sum(list, 'amount'))}</span></div>
+      ${list.length ? `<ul class="list">${[...list].reverse().map(m => milkRow(m)).join('')}</ul>` : empty('milk', t('noEntries'))}
+    </div>
   </div></div>`;
 };
 
 VIEWS.farmers = () => {
-  const total = r2(db.farmers.reduce((s, f) => s + Math.max(0, balance(f.id)), 0));
+  const bals = db.farmers.map(f => balance(f.id));
+  const total = r2(bals.reduce((s, b) => s + Math.max(0, b), 0));
   return `<div class="narrow">
     <div class="card metrics">${metric(t('farmers'), db.farmers.length)}${metric(t('totalPayable'), money(total))}</div>
     <div class="toolbar"><div class="search">${ic('search')}<input id="fSearch" type="search" placeholder="${esc(t('search'))}" value="${esc(ui.search)}" aria-label="${esc(t('search'))}"></div>
       <button class="btn btn-primary" data-act="addFarmer" aria-label="${esc(t('addFarmer'))}">${ic('user-plus')}<span>${esc(t('addFarmer'))}</span></button></div>
-    <div class="card flush" id="fList">${farmerListHtml(filterFarmers(ui.search.trim().toLowerCase()))}</div></div>`;
+    <div class="chips">${chipBtn('fFilter', 'all', `${t('all')} ${db.farmers.length}`, ui.fFilter === 'all')}${chipBtn('fFilter', 'pay', `${t('payable')} ${bals.filter(b => b > 0).length}`, ui.fFilter === 'pay')}${chipBtn('fFilter', 'owes', `${t('farmerOwes')} ${bals.filter(b => b < 0).length}`, ui.fFilter === 'owes')}</div>
+    <div class="card flush" id="fList">${farmerListHtml()}</div></div>`;
 };
-function farmerListHtml(list) {
-  if (!list.length) return empty(db.farmers.length ? 'search' : 'users', t(db.farmers.length ? 'noEntries' : 'noFarmers'));
-  return `<ul class="list">${list.map(f => `
-    <li class="tap" data-act="passbook" data-id="${f.id}"><span class="code num">${esc(f.code)}</span>
-      <div class="grow"><b>${esc(f.name)}</b><small>${esc([f.village, t(f.type || 'cow')].filter(Boolean).join(' · '))}</small></div>
-      <div class="amt">${balHtml(balance(f.id))}</div>${ic('chevron-right', 'chev')}</li>`).join('')}</ul>`;
+function farmerListHtml() {
+  const list = filterFarmers(ui.search.trim().toLowerCase()).map(f => [f, balance(f.id)])
+    .filter(([, b]) => ui.fFilter === 'all' || (ui.fFilter === 'pay' ? b > 0 : b < 0));
+  if (!list.length) return empty(db.farmers.length ? 'search' : 'users', t(db.farmers.length ? 'noMatch' : 'noFarmers'));
+  return `<ul class="list">${list.map(([f, b]) => `
+    <li class="tap" data-act="passbook" data-id="${f.id}">${avatar(f)}
+      <div class="grow"><b>${esc(f.name)}</b><small><span class="num">#${esc(f.code)}</span>${esc([f.village, t(f.type || 'cow')].filter(Boolean).map(x => ' · ' + x).join(''))}</small></div>
+      <div class="amt">${balHtml(b)}</div>${ic('chevron-right', 'chev')}</li>`).join('')}</ul>`;
 }
 
 VIEWS.bills = () => {
   if (!ui.billFrom) [ui.billFrom, ui.billTo] = cyclePeriod();
   const bills = billsFor(ui.billFrom, ui.billTo);
+  const presets = billPresets();
   return `<div class="narrow">
+  <div class="chips">${Object.entries(presets).map(([k, [a, b]]) => chipBtn('billPreset', k, t(k), a === ui.billFrom && b === ui.billTo)).join('')}</div>
   <div class="card">
-    <div class="row2" style="margin-bottom:0"><label>${esc(t('from'))}<input type="date" id="bFrom" value="${ui.billFrom}"></label>
+    <div class="row2 last0"><label>${esc(t('from'))}<input type="date" id="bFrom" value="${ui.billFrom}"></label>
       <label>${esc(t('to'))}<input type="date" id="bTo" value="${ui.billTo}"></label></div>
   </div>
   <div class="card metrics three">${metric(t('litres'), qtyf(sum(bills, 'litres')) + ' L')}${metric(t('milkAmt'), money(sum(bills, 'milkAmt')))}${metric(t('netPayable'), money(bills.reduce((s, b) => s + Math.max(0, b.net), 0)))}</div>
-  ${bills.length ? `<div class="toolbar"><span class="grow muted" style="font-size:13px">${bills.length} ${esc(t('farmers'))}</span><button class="btn btn-sm" data-act="printAll">${ic('printer')}${esc(t('printAll'))}</button></div>` : ''}
+  ${bills.length ? `<div class="toolbar"><span class="grow muted small">${bills.length} ${esc(t('farmers'))}</span><button class="btn btn-sm" data-act="printAll">${ic('printer')}${esc(t('printAll'))}</button></div>` : ''}
   <div class="card flush">${bills.length ? `<ul class="list">${bills.map(b => `
-    <li class="tap" data-act="viewBill" data-id="${b.f.id}"><span class="code num">${esc(b.f.code)}</span>
-      <div class="grow"><b>${esc(b.f.name)}</b><small class="num">${qtyf(b.litres)} L · ${money(b.milkAmt)}</small></div>
-      <div class="amt"><span class="num${b.net < 0 ? ' neg' : ''}">${money(Math.abs(b.net))}</span><small>${esc(t(b.net > 0 ? 'netPayable' : b.net < 0 ? 'farmerOwes' : 'paid'))}</small></div>
+    <li class="tap" data-act="viewBill" data-id="${b.f.id}">${avatar(b.f)}
+      <div class="grow"><b>${esc(b.f.name)}</b><small class="num">#${esc(b.f.code)} · ${qtyf(b.litres)} L · ${money(b.milkAmt)}</small></div>
+      <div class="amt"><span class="num${b.net < 0 ? ' neg' : ''}">${money(Math.abs(b.net))}</span><span class="pill ${b.net > 0 ? 'due' : b.net < 0 ? 'neg' : 'ok'}">${esc(t(b.net > 0 ? 'due' : b.net < 0 ? 'farmerOwes' : 'paid'))}</span></div>
       ${b.net > 0 ? `<button class="btn btn-sm btn-primary" data-act="payBill" data-id="${b.f.id}">${esc(t('pay'))}</button>` : ic('chevron-right', 'chev')}</li>`).join('')}</ul>`
     : empty('receipt-text', t('noBills'))}</div></div>`;
 };
+function billPresets() {
+  const cur = cyclePeriod(), d = new Date();
+  return { thisCycle: cur, lastCycle: cyclePeriod(toDate(addDays(cur[0], -1))), thisMonth: [ymd(new Date(d.getFullYear(), d.getMonth(), 1)), ymd(new Date(d.getFullYear(), d.getMonth() + 1, 0))] };
+}
 
-VIEWS.accounts = () => {
+const SUBS = {};
+const MENU = [['accounts', 'wallet', 'acctDesc'], ['report', 'chart-column', 'reportDesc'], ['rates', 'sliders-horizontal', 'ratesDesc'], ['backup', 'database-backup', 'backupDesc'], ['settings', 'settings', 'settingsDesc']];
+const SUB_TITLE = { accounts: 'accounts', report: 'report', rates: 'rateChart', backup: 'backup', settings: 'settings' };
+
+VIEWS.more = () => {
+  if (SUBS[ui.sub]) return `<div class="narrow">${back()}${SUBS[ui.sub]()}</div>`;
+  return `<div class="narrow">${backupNotice()}<div class="card flush"><ul class="list menu">${MENU.map(([k, icon, desc]) => `
+    <li class="tap" data-act="sub" data-v="${k}"><span class="stat-ic">${ic(icon)}</span>
+      <div class="grow"><b>${esc(t(SUB_TITLE[k]))}</b><small>${esc(t(desc))}</small></div>${ic('chevron-right', 'chev')}</li>`).join('')}</ul></div>
+    <p class="foot">${esc(t('app'))} ${APP_VERSION}</p></div>`;
+};
+
+SUBS.accounts = () => {
   const seg = [['txn', 'farmerAcct'], ['expense', 'expenses'], ['sale', 'sales']];
   const F = FORMS[ui.acct];
   const rows = [...db[F.store]].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 150);
@@ -280,62 +381,90 @@ VIEWS.accounts = () => {
     expense: x => [t('cat_' + x.category), x.note],
     sale: x => [x.buyer || t('sales'), `${qtyf(x.qty)} L × ${money(x.rate)}`]
   }[ui.acct];
-  return `<div class="narrow"><div class="seg" role="group">${seg.map(([k, l]) => `<button data-act="acct" data-v="${k}" class="${ui.acct === k ? 'on' : ''}">${esc(t(l))}</button>`).join('')}</div>
-  <div class="toolbar"><span class="grow muted num" style="font-size:13px">${rows.length ? money(sum(rows, 'amount')) : ''}</span>
+  return `<div class="seg" role="group">${seg.map(([k, l]) => `<button data-act="acct" data-v="${k}" class="${ui.acct === k ? 'on' : ''}">${esc(t(l))}</button>`).join('')}</div>
+  <div class="toolbar"><span class="grow muted num small">${rows.length ? money(sum(rows, 'amount')) : ''}</span>
     <button class="btn btn-primary" data-act="addRec" data-kind="${ui.acct}">${ic('plus')}${esc(t(F.title))}</button></div>
   <div class="card flush">${rows.length ? `<ul class="list">${rows.map(x => { const [a, b] = line(x); return `
       <li class="tap" data-act="editRec" data-kind="${ui.acct}" data-id="${x.id}">
         <div class="grow"><b>${esc(a)}</b><small>${esc(fday(x.date))}${b ? ' · ' + esc(b) : ''}</small></div>
         <div class="amt num">${money(x.amount)}</div>${ic('chevron-right', 'chev')}</li>`; }).join('')}</ul>`
-      : empty({ txn: 'hand-coins', expense: 'truck', sale: 'indian-rupee' }[ui.acct], t('noEntries'))}</div></div>`;
+      : empty({ txn: 'hand-coins', expense: 'truck', sale: 'indian-rupee' }[ui.acct], t('noEntries'))}</div>`;
 };
 
-VIEWS.more = () => {
+SUBS.report = () => {
   if (!ui.repFrom) { const d = new Date(); ui.repFrom = ymd(new Date(d.getFullYear(), d.getMonth(), 1)); ui.repTo = today(); }
   const inP = x => x.date >= ui.repFrom && x.date <= ui.repTo;
   const ms = db.milk.filter(inP), ss = db.sales.filter(inP), es = db.expenses.filter(inP);
   const bought = sum(ms, 'amount'), sold = sum(ss, 'amount'), exp = sum(es, 'amount'), profit = r2(sold - bought - exp);
-  const s = db.settings;
-  const rateCard = k => { const rc = s.rates[k]; return `
-    <h3>${esc(t(k))}</h3>
+  const byF = {}; for (const m of ms) byF[m.farmer] = (byF[m.farmer] || 0) + num(m.qty);
+  const top = Object.entries(byF).sort((a, b) => b[1] - a[1]).slice(0, 5), topMax = top[0]?.[1] || 1;
+  const exportBtn = (v, l) => `<button class="btn btn-sm" data-act="csv" data-v="${v}">${ic('file-spreadsheet')}${esc(t(l))}</button>`;
+  return `<div class="card"><div class="row2 last0"><label>${esc(t('from'))}<input type="date" id="rFrom" value="${ui.repFrom}"></label>
+      <label>${esc(t('to'))}<input type="date" id="rTo" value="${ui.repTo}"></label></div></div>
+    <div class="card"><dl class="kv"><dt>${esc(t('milkBought'))}</dt><dd>${qtyf(sum(ms, 'qty'))} L · ${money(bought)}</dd>
+      <dt>${esc(t('milkSold'))}</dt><dd>${qtyf(sum(ss, 'qty'))} L · ${money(sold)}</dd>
+      <dt>${esc(t('expenses'))}</dt><dd>${money(exp)}</dd>
+      <dt class="tot">${esc(t('profit'))}</dt><dd class="tot${profit < 0 ? ' neg' : ''}">${money(profit)}</dd></dl></div>
+    <div class="card"><div class="card-h"><h2>${esc(t('daily'))}</h2></div>${chart(ui.repFrom, ui.repTo > today() ? today() : ui.repTo)}</div>
+    ${top.length ? `<div class="card"><div class="card-h"><h2>${esc(t('topFarmers'))}</h2></div><ul class="rank">${top.map(([id, q]) => `
+      <li><span>${esc(farmerLabel(farmerById(id)))}</span><b class="num">${qtyf(q)} L</b><i style="width:${(q / topMax * 100).toFixed(1)}%"></i></li>`).join('')}</ul></div>` : ''}
+    <div class="card"><div class="actions top0">${exportBtn('milk', 'exportMilk')}${exportBtn('bal', 'exportBal')}${exportBtn('exp', 'exportExp')}${exportBtn('sales', 'exportSales')}</div></div>`;
+};
+
+SUBS.rates = () => {
+  const rateCard = k => { const rc = db.settings.rates[k]; return `<div class="card">
+    <div class="card-h"><h2>${esc(t(k))}</h2></div>
     <label class="field">${esc(t('rateMode'))}<select id="rm_${k}" data-rate>
       ${[['fixed', 'modeFixed'], ['fat', 'modeFat'], ['fatsnf', 'modeFatSnf']].map(([v, l]) => `<option value="${v}"${rc.mode === v ? ' selected' : ''}>${esc(t(l))}</option>`).join('')}</select></label>
-    <div class="row3" style="margin-bottom:6px">
+    <div class="row3">
       <label>${esc(t('fixedRate'))}<input id="rf_${k}" data-rate type="number" inputmode="decimal" step="0.01" min="0" value="${esc(rc.fixed)}"></label>
       <label>${esc(t('fatRate'))}<input id="ra_${k}" data-rate type="number" inputmode="decimal" step="0.01" min="0" value="${esc(rc.fatRate)}"></label>
       <label>${esc(t('snfRate'))}<input id="rs_${k}" data-rate type="number" inputmode="decimal" step="0.01" min="0" value="${esc(rc.snfRate)}"></label>
-    </div><p class="note num" id="rx_${k}"></p>`; };
-  const sec = (key, icon, title, body) => `<details class="card" data-sec="${key}"${ui.open.has(key) ? ' open' : ''}>
-    <summary>${ic(icon)}<span>${esc(t(title))}</span>${ic('chevron-down', 'chev')}</summary><div class="body">${body}</div></details>`;
-  const exportBtn = (v, l) => `<button class="btn btn-sm" data-act="csv" data-v="${v}">${ic('file-spreadsheet')}${esc(t(l))}</button>`;
-  return `<div class="narrow">` + sec('report', 'chart-column', 'report', `
-    <div class="row2"><label>${esc(t('from'))}<input type="date" id="rFrom" value="${ui.repFrom}"></label>
-      <label>${esc(t('to'))}<input type="date" id="rTo" value="${ui.repTo}"></label></div>
-    <dl class="kv"><dt>${esc(t('milkBought'))}</dt><dd>${qtyf(sum(ms, 'qty'))} L · ${money(bought)}</dd>
-      <dt>${esc(t('milkSold'))}</dt><dd>${qtyf(sum(ss, 'qty'))} L · ${money(sold)}</dd>
-      <dt>${esc(t('expenses'))}</dt><dd>${money(exp)}</dd>
-      <dt class="tot">${esc(t('profit'))}</dt><dd class="tot${profit < 0 ? ' neg' : ''}">${money(profit)}</dd></dl>
-    <div class="actions">${exportBtn('milk', 'exportMilk')}${exportBtn('bal', 'exportBal')}${exportBtn('exp', 'exportExp')}${exportBtn('sales', 'exportSales')}</div>`)
-  + sec('rates', 'sliders-horizontal', 'rateChart', `${rateCard('cow')}${rateCard('buffalo')}
-    <div class="actions"><button class="btn btn-primary" data-act="saveSettings">${esc(t('save'))}</button></div>`)
-  + sec('backup', 'database-backup', 'backup', `
+    </div><p class="note num" id="rx_${k}"></p></div>`; };
+  return `${rateCard('cow')}${rateCard('buffalo')}<button class="btn btn-primary btn-lg" data-act="saveRates">${ic('check')}${esc(t('save'))}</button>`;
+};
+
+SUBS.backup = () => `<div class="card">
     <p class="note">${esc(t('dataNote'))}</p>
-    <p class="note">${esc(t('lastBackup'))}: <b style="color:var(--ink)">${s.lastBackup ? esc(fdate(s.lastBackup.slice(0, 10))) : esc(t('never'))}</b></p>
-    <div class="actions"><button class="btn btn-primary" data-act="backup">${ic('download')}${esc(t('downloadBackup'))}</button><button class="btn" data-act="restore">${ic('upload')}${esc(t('restoreBackup'))}</button></div>`)
-  + sec('settings', 'settings', 'settings', `
+    <p class="note">${esc(t('lastBackup'))}: <b class="ink">${db.settings.lastBackup ? esc(fdate(db.settings.lastBackup.slice(0, 10))) : esc(t('never'))}</b></p>
+    <div class="actions"><button class="btn btn-primary" data-act="backup">${ic('download')}${esc(t('downloadBackup'))}</button><button class="btn" data-act="restore">${ic('upload')}${esc(t('restoreBackup'))}</button></div></div>`;
+
+SUBS.settings = () => { const s = db.settings; return `<div class="card">
     <label class="field">${esc(t('dairyName'))}<input id="sName" value="${esc(s.dairyName)}" maxlength="60" autocomplete="organization"></label>
     <div class="row2">
       <label>${esc(t('language'))}<select id="sLang">${Object.keys(I18N).map(k => `<option value="${k}"${s.lang === k ? ' selected' : ''}>${esc(I18N[k]._name)}</option>`).join('')}</select></label>
       <label>${esc(t('billCycle'))}<select id="sCycle">${[[10, 'days10'], [15, 'days15'], [30, 'monthly']].map(([v, l]) => `<option value="${v}"${+s.billDays === v ? ' selected' : ''}>${esc(t(l))}</option>`).join('')}</select></label>
     </div>
-    <div class="actions"><button class="btn btn-primary" data-act="saveSettings">${esc(t('save'))}</button>
-      <button class="btn btn-danger push" style="order:-1" data-act="deleteAll">${ic('trash-2')}${esc(t('deleteAll'))}</button></div>`)
-  + `<p class="foot">${esc(t('app'))} ${APP_VERSION}</p></div>`;
-};
+    <label class="field">${esc(t('theme'))}<select id="sTheme">${[['auto', 'themeAuto'], ['light', 'themeLight'], ['dark', 'themeDark']].map(([v, l]) => `<option value="${v}"${s.theme === v ? ' selected' : ''}>${esc(t(l))}</option>`).join('')}</select></label>
+    <button class="btn btn-primary btn-lg" data-act="saveSettings">${ic('check')}${esc(t('save'))}</button></div>
+    <div class="card"><button class="btn btn-danger" data-act="deleteAll">${ic('trash-2')}${esc(t('deleteAll'))}</button></div>`; };
 
 /* ---------- entry form ---------- */
 function entryVals() {
   return { farmer: $('#eFarmer')?.value || '', qty: num($('#eQty')?.value), fat: $('#eFat')?.value || '', snf: $('#eSnf')?.value || '', rate: num($('#eRate')?.value) };
+}
+function setFarmer(id, focus = true) {
+  if (!$('#eFarmer')) return;
+  const f = farmerById(id);
+  $('#eFarmer').value = f ? f.id : '';
+  const n = $('#eFarmerName'); n.textContent = f ? f.name : t('selectFarmer'); n.classList.toggle('ph', !f);
+  const last = f && db.milk.filter(m => m.farmer === f.id && m.id !== ui.editMilk).sort(byDate).pop();
+  const el = $('#eLast'); el.hidden = !last;
+  if (last) el.textContent = `${t('last')}: ${qtyf(last.qty)} L${last.fat ? ' · ' + t('fat') + ' ' + last.fat : ''}${last.snf ? ' · ' + t('snf') + ' ' + last.snf : ''} · ${money(last.rate)}`;
+  updateEntry();
+  if (f && focus) $('#eQty').focus();
+}
+function pickListHtml(q) {
+  const list = filterFarmers(q);
+  return list.length ? `<ul class="list">${list.map(f => `<li class="tap" data-act="pick" data-id="${f.id}">${avatar(f)}
+    <div class="grow"><b>${esc(f.name)}</b><small><span class="num">#${esc(f.code)}</span>${f.village ? ' · ' + esc(f.village) : ''}</small></div></li>`).join('')}</ul>` : empty('search', t('noMatch'));
+}
+function applyTheme() {
+  const th = db.settings.theme || 'auto';
+  document.documentElement.dataset.theme = th;
+  const dark = th === 'dark' || (th === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  $('meta[name=theme-color]').content = dark ? '#0b111d' : '#f4f5f8';
+  return dark;
 }
 function updateEntry(autoRate = true) {
   if (!$('#eFarmer')) return;
@@ -362,11 +491,11 @@ function billText(b, from, to) {
 }
 function billHtml(b, from, to) {
   return `<div class="billdoc"><h3>${esc(db.settings.dairyName || t('app'))}</h3>
-    <div class="meta"><span><b style="color:var(--ink)">${esc(b.f.name)}</b> (${esc(b.f.code)})${b.f.village ? ' · ' + esc(b.f.village) : ''}</span><span>${esc(fday(from))} – ${esc(fdate(to))}</span></div>
+    <div class="meta"><span><b class="ink">${esc(b.f.name)}</b> (${esc(b.f.code)})${b.f.village ? ' · ' + esc(b.f.village) : ''}</span><span>${esc(fday(from))} – ${esc(fdate(to))}</span></div>
     ${b.pm.length ? `<div class="tablewrap"><table><thead><tr><th>${esc(t('date'))}</th><th></th><th class="r">${esc(t('litres'))}</th><th class="r">${esc(t('fat'))}</th><th class="r">${esc(t('snf'))}</th><th class="r">${esc(t('rate'))}</th><th class="r">${esc(t('amount'))}</th></tr></thead>
       <tbody>${b.pm.map(m => `<tr><td>${esc(fday(m.date))}</td><td>${esc(sessName(m.session))}</td><td class="r">${qtyf(m.qty)}</td><td class="r">${esc(m.fat || '–')}</td><td class="r">${esc(m.snf || '–')}</td><td class="r">${r2(m.rate).toFixed(2)}</td><td class="r">${r2(m.amount).toFixed(2)}</td></tr>`).join('')}
       <tr class="sum"><td>${esc(t('total'))}</td><td></td><td class="r">${qtyf(b.litres)}</td><td></td><td></td><td></td><td class="r">${r2(b.milkAmt).toFixed(2)}</td></tr></tbody></table></div>` : ''}
-    ${b.pt.length ? `<table style="margin-top:8px"><tbody>${b.pt.map(x => `<tr><td>${esc(fday(x.date))}</td><td>${esc([t('s_' + x.type), x.note].filter(Boolean).join(' · '))}</td><td class="r">−${r2(x.amount).toFixed(2)}</td></tr>`).join('')}</tbody></table>` : ''}
+    ${b.pt.length ? `<table class="gap"><tbody>${b.pt.map(x => `<tr><td>${esc(fday(x.date))}</td><td>${esc([t('s_' + x.type), x.note].filter(Boolean).join(' · '))}</td><td class="r">−${r2(x.amount).toFixed(2)}</td></tr>`).join('')}</tbody></table>` : ''}
     <dl class="kv"><dt>${esc(t('opening'))}</dt><dd>${money(b.opening)}</dd><dt>${esc(t('milkAmt'))}</dt><dd>${money(b.milkAmt)}</dd>
       <dt>${esc(t('deductions'))}</dt><dd>${minus(b.ded)}</dd><dt>${esc(t('paid'))}</dt><dd>${minus(b.paid)}</dd>
       <dt class="tot">${esc(t('netPayable'))}</dt><dd class="tot">${money(b.net)}</dd></dl></div>`;
@@ -426,18 +555,35 @@ function openPassbook(id) {
   const shown = rows.slice(-80).reverse();
   openDlg(sheetHead(`${esc(f.name)} <small>· ${esc(f.code)}</small>`) + `
     <div class="balance"><span class="lbl">${esc(t(run < 0 ? 'farmerOwes' : 'payable'))}</span><b class="num${run < 0 ? ' neg' : ''}">${money(Math.abs(run))}</b>
-      <span class="muted" style="font-size:13px">${esc([f.phone, f.village, t(f.type || 'cow')].filter(Boolean).join(' · '))}</span></div>
-    <div class="actions" style="margin-top:0"><button class="btn btn-sm btn-primary" data-act="addRec" data-kind="txn" data-farmer="${id}">${ic('plus')}${esc(t('addTxn'))}</button>
+      <span class="muted small">${esc([f.phone, f.village, t(f.type || 'cow')].filter(Boolean).join(' · '))}</span></div>
+    <div class="actions top0"><button class="btn btn-sm btn-primary" data-act="addRec" data-kind="txn" data-farmer="${id}">${ic('plus')}${esc(t('addTxn'))}</button>
       <button class="btn btn-sm" data-act="waStatement" data-id="${id}">${ic('send')}${esc(t('statement'))}</button>
+      ${f.phone ? `<a class="btn btn-sm" href="tel:${esc(String(f.phone).replace(/[^\d+]/g, ''))}">${ic('phone')}${esc(t('call'))}</a>` : ''}
       <button class="btn btn-sm" data-act="editFarmer" data-id="${id}">${ic('pencil')}${esc(t('edit'))}</button></div>
-    ${shown.length ? `<div class="tablewrap" style="margin-top:14px"><table><thead><tr><th>${esc(t('date'))}</th><th></th><th class="r">${esc(t('amount'))}</th><th class="r">${esc(t('balance'))}</th></tr></thead>
-      <tbody>${shown.map(r => `<tr><td style="white-space:nowrap">${esc(fday(r.date))}</td><td>${esc(r.desc)}</td><td class="r${r.amt < 0 ? ' neg' : ''}">${money(r.amt).replace('₹', '')}</td><td class="r">${money(r.bal).replace('₹', '')}</td></tr>`).join('')}</tbody></table></div>`
+    ${shown.length ? `<div class="tablewrap gap"><table><thead><tr><th>${esc(t('date'))}</th><th></th><th class="r">${esc(t('amount'))}</th><th class="r">${esc(t('balance'))}</th></tr></thead>
+      <tbody>${shown.map(r => `<tr><td class="nw">${esc(fday(r.date))}</td><td>${esc(r.desc)}</td><td class="r${r.amt < 0 ? ' neg' : ''}">${money(r.amt).replace('₹', '')}</td><td class="r">${money(r.bal).replace('₹', '')}</td></tr>`).join('')}</tbody></table></div>`
       : empty('receipt-text', t('noEntries'))}`);
 }
 
 /* ---------- actions ---------- */
 const ACT = {
-  tab: d => { ui.tab = d.v; ui.editMilk = null; render(); window.scrollTo(0, 0); },
+  tab: d => { ui.tab = d.v; ui.sub = ''; ui.editMilk = null; render(); window.scrollTo(0, 0); },
+  sub: d => { ui.sub = d.v; render(); window.scrollTo(0, 0); },
+  goSub: d => { ui.tab = 'more'; ui.sub = d.v; render(); window.scrollTo(0, 0); },
+  fFilter: d => { ui.fFilter = d.v; render(); },
+  billPreset: d => { [ui.billFrom, ui.billTo] = billPresets()[d.v]; render(); },
+  day: d => { const n = addDays(ui.date, +d.v); if (n > today()) return; ui.date = n; ui.editMilk = null; render(); },
+  toggleTheme: () => { db.settings.theme = applyTheme() ? 'light' : 'dark'; save(); },
+  picker: () => {
+    openDlg(sheetHead(esc(t('selectFarmer'))) + `<div class="search">${ic('search')}<input id="pSearch" type="search" placeholder="${esc(t('search'))}" aria-label="${esc(t('search'))}"></div><div id="pList" class="picklist">${pickListHtml('')}</div>`);
+    if (matchMedia('(pointer:fine)').matches) $('#pSearch').focus();
+  },
+  pick: d => {
+    closeDlg();
+    if (ui.tab !== 'entry') { ui.tab = 'entry'; ui.date = today(); ui.session = new Date().getHours() < 13 ? 'M' : 'E'; ui.editMilk = null; render(); window.scrollTo(0, 0); }
+    $('#eCode').value = farmerById(d.id)?.code ?? ''; setFarmer(d.id);
+  },
+  openMilk: d => { const m = db.milk.find(x => x.id === d.id); if (!m) return; ui.tab = 'entry'; ui.date = m.date; ui.session = m.session; ACT.editMilk(d); },
   session: d => { ui.session = d.v; ui.editMilk = null; render(); },
   acct: d => { ui.acct = d.v; render(); },
   closeDlg,
@@ -469,7 +615,7 @@ const ACT = {
     const m = db.milk.find(x => x.id === d.id); if (!m) return;
     ui.editMilk = m.id; ui.rateTouched = true; render();
     const f = farmerById(m.farmer);
-    $('#eCode').value = f?.code ?? ''; $('#eFarmer').value = m.farmer; $('#eQty').value = m.qty; $('#eFat').value = m.fat; $('#eSnf').value = m.snf; $('#eRate').value = m.rate;
+    $('#eCode').value = f?.code ?? ''; setFarmer(m.farmer, false); $('#eQty').value = m.qty; $('#eFat').value = m.fat; $('#eSnf').value = m.snf; $('#eRate').value = m.rate;
     updateEntry(false); window.scrollTo(0, 0); $('#eQty').focus();
   },
   cancelEdit: () => { ui.editMilk = null; ui.rateTouched = false; render(); },
@@ -505,13 +651,16 @@ const ACT = {
   restore: () => $('#restoreFile').click(),
   saveSettings: () => {
     const s = db.settings;
-    s.dairyName = $('#sName').value.trim(); s.lang = $('#sLang').value; s.billDays = +$('#sCycle').value;
-    for (const k of ['cow', 'buffalo']) s.rates[k] = { mode: $('#rm_' + k).value, fixed: $('#rf_' + k).value, fatRate: $('#ra_' + k).value, snfRate: $('#rs_' + k).value };
+    s.dairyName = $('#sName').value.trim(); s.lang = $('#sLang').value; s.billDays = +$('#sCycle').value; s.theme = $('#sTheme').value;
     ui.billFrom = ''; save(); notify(t('settingsSaved'));
+  },
+  saveRates: () => {
+    for (const k of ['cow', 'buffalo']) db.settings.rates[k] = { mode: $('#rm_' + k).value, fixed: $('#rf_' + k).value, fatRate: $('#ra_' + k).value, snfRate: $('#rs_' + k).value };
+    save(); notify(t('settingsSaved'));
   },
   deleteAll: async () => {
     if (!await ask({ title: t('deleteAll'), text: t('deleteAllPrompt'), ok: t('delete'), danger: true, require: 'DELETE' })) return;
-    const lang = db.settings.lang; db = blankDb(); db.settings.lang = lang; save();
+    const { lang, theme } = db.settings; db = blankDb(); Object.assign(db.settings, { lang, theme }); ui.tab = 'home'; ui.sub = ''; save();
   }
 };
 
@@ -538,16 +687,16 @@ document.addEventListener('input', e => {
   const id = e.target.id;
   if (id === 'eCode') {
     const f = db.farmers.find(x => String(x.code) === e.target.value.trim());
-    $('#eFarmer').value = f ? f.id : ''; updateEntry();
+    setFarmer(f?.id, false);
   } else if (id === 'eRate') { ui.rateTouched = e.target.value !== ''; updateEntry(false); }
   else if (['eQty', 'eFat', 'eSnf'].includes(id)) updateEntry();
-  else if (id === 'fSearch') { ui.search = e.target.value; $('#fList').innerHTML = farmerListHtml(filterFarmers(ui.search.trim().toLowerCase())); }
+  else if (id === 'fSearch') { ui.search = e.target.value; $('#fList').innerHTML = farmerListHtml(); }
+  else if (id === 'pSearch') $('#pList').innerHTML = pickListHtml(e.target.value.trim().toLowerCase());
   else if (e.target.matches('[data-rate]')) rateExamples();
 });
 document.addEventListener('change', e => {
   const id = e.target.id, v = e.target.value;
-  if (id === 'eFarmer') { $('#eCode').value = farmerById(v)?.code ?? ''; updateEntry(); if (v) $('#eQty').focus(); }
-  else if (id === 'eDate') { ui.date = v || today(); ui.editMilk = null; render(); }
+  if (id === 'eDate') { ui.date = v || today(); ui.editMilk = null; render(); }
   else if (id === 'bFrom' || id === 'bTo') { if (v) { ui[id === 'bFrom' ? 'billFrom' : 'billTo'] = v; render(); } }
   else if (id === 'rFrom' || id === 'rTo') { if (v) { ui[id === 'rFrom' ? 'repFrom' : 'repTo'] = v; render(); } }
   else if (e.target.matches('[data-rate]')) rateExamples();
@@ -563,11 +712,7 @@ document.addEventListener('keydown', e => {
 });
 $('#dlg').addEventListener('close', () => { ui.form = null; });
 $('#dlg').addEventListener('click', e => { if (e.target === e.currentTarget) closeDlg(); }); // tap outside the sheet
-// Remember which sections of the More screen are open ("toggle" does not bubble, so capture it).
-document.addEventListener('toggle', e => {
-  const k = e.target.dataset?.sec; if (!k) return;
-  if (e.target.open) ui.open.add(k); else ui.open.delete(k);
-}, true);
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme());
 window.addEventListener('afterprint', () => { $('#print').innerHTML = ''; });
 window.addEventListener('error', e => console.error(e.error || e.message));
 
@@ -589,13 +734,15 @@ function render() {
   const name = db.settings.dairyName || t('app');
   document.title = name;
   $('#logo').innerHTML = ic('droplet');
-  $('#title').textContent = ui.tab === 'entry' ? name : t(ui.tab);
+  const dark = applyTheme();
+  $('#themeBtn').innerHTML = ic(dark ? 'sun' : 'moon');
+  $('#title').textContent = ui.tab === 'home' ? name : ui.tab === 'more' && SUB_TITLE[ui.sub] ? t(SUB_TITLE[ui.sub]) : t(ui.tab);
   $('#sub').textContent = fdate(today());
   $('#nav').innerHTML = `<div class="brand"><span class="logo">${ic('droplet')}</span><b>${esc(name)}</b></div>` +
-    TABS.map(([k, icon]) => `<button data-act="tab" data-v="${k}" class="${ui.tab === k ? 'on' : ''}"${ui.tab === k ? ' aria-current="page"' : ''}>${ic(icon)}<span>${esc(t(k))}</span></button>`).join('');
+    TABS.map(([k, icon]) => `<button data-act="tab" data-v="${k}" class="t-${k}${ui.tab === k ? ' on' : ''}"${ui.tab === k ? ' aria-current="page"' : ''}>${ic(icon)}<span>${esc(t(k))}</span></button>`).join('');
   $('#view').innerHTML = VIEWS[ui.tab]();
   if (ui.tab === 'entry' && $('#eCode')) { updateEntry(); if (!$('#dlg').open && matchMedia('(pointer:fine)').matches) $('#eCode').focus(); }
-  if (ui.tab === 'more') rateExamples();
+  if (ui.tab === 'more' && ui.sub === 'rates') rateExamples();
 }
 
 render();

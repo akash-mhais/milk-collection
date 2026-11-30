@@ -2,12 +2,13 @@
 
 A milk collection register for small dairies and collection centres. It runs in the browser, works offline, and installs to a phone's home screen.
 
+- Home dashboard: today's collection, 7-day chart and farmers who have not yet poured
 - Daily milk entry by farmer code, with rate filled in from a cow/buffalo rate chart
 - Farmer passbook with running balance
 - Bills for 10-day, 15-day or monthly cycles: milk amount minus advances, deductions and payments
 - WhatsApp slips, bills and statements
 - Expenses, milk sales and a profit report, with CSV export
-- English, Hindi, Marathi and Gujarati
+- English, Hindi, Marathi and Gujarati; light and dark themes
 
 ## Run it locally
 
@@ -23,7 +24,9 @@ Then open http://localhost:8090.
 
 Upload the whole folder, unchanged, to any static host that serves over HTTPS (Netlify, Cloudflare Pages, GitHub Pages, Firebase Hosting). HTTPS is required for offline use and "Add to Home screen".
 
-After changing any file, bump `CACHE` in `sw.js` (for example `milk-collection-v4`) so installed phones pick up the new version.
+The live copy at https://akash-mhais.github.io/milk-collection/ is served from the `gh-pages` branch: push every change to both `main` and `gh-pages`.
+
+After changing any file, bump `CACHE` in `sw.js` (for example `milk-collection-v6`) so installed phones pick up the new version.
 
 ## Where the data lives
 
