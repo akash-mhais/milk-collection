@@ -68,7 +68,13 @@ a{color:inherit;text-decoration:none}
 #sub{font-size:12.5px;color:var(--muted);white-space:nowrap}
 .logo{display:grid;place-items:center;width:34px;height:34px;flex:none;border-radius:10px;background:var(--accent);color:var(--on-accent)}
 .logo .ic{width:19px;height:19px;stroke-width:2.2}
-#themeBtn{border:0;background:transparent;color:var(--ink2)}
+#themeBtn,#syncBtn{border:0;background:transparent;color:var(--ink2)}
+#top #syncBtn,#top #themeBtn{width:40px}
+#syncBtn.sync-idle{color:var(--pos)}
+#syncBtn.sync-error{color:var(--neg)}
+#syncBtn.sync-offline{color:var(--muted)}
+#syncBtn.sync-syncing .ic{animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
 
 /* ---------- navigation: bottom bar on phones ---------- */
 #nav{position:fixed;left:0;right:0;bottom:0;z-index:30;display:flex;align-items:stretch;height:calc(var(--nav-h) + env(safe-area-inset-bottom));
@@ -287,6 +293,7 @@ th.sign,td.sign{min-width:90px}
 .balance{display:flex;flex-direction:column;gap:2px;padding:16px;margin-bottom:14px;border-radius:var(--r-lg);background:var(--sunken)}
 .balance b{font-size:30px;font-weight:750;letter-spacing:-.03em;color:var(--pos)}
 .balance b.neg{color:var(--neg)}
+.balance b.mail{font-size:17px;letter-spacing:0;color:var(--ink);word-break:break-all}
 
 /* ---------- sheet, modal, toast ---------- */
 dialog{border:0;padding:0;color:var(--ink);background:var(--surface)}

@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline web app. All data lives in this browser (localStorage). */
 
-const APP_VERSION = '2.1.0';
+const APP_VERSION = '2.2.0';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -66,7 +66,7 @@ function persist() {
     catch (e2) { notify(t('storageFull'), 'error'); return false; }
   }
 }
-const save = () => { persist(); render(); };
+const save = () => { persist(); render(); Sync.touch(); };
 
 const t = k => (I18N[db.settings.lang] || {})[k] ?? I18N.en[k] ?? k;
 const locale = () => ({ en: 'en-IN', hi: 'hi-IN', mr: 'mr-IN', gu: 'gu-IN' }[db.settings.lang] || 'en-IN') + '-u-nu-latn';
@@ -380,8 +380,8 @@ function billPresets() {
 }
 
 const SUBS = {};
-const MENU = [['accounts', 'wallet', 'acctDesc'], ['report', 'chart-column', 'reportDesc'], ['bonus', 'hand-coins', 'bonusDesc'], ['rates', 'sliders-horizontal', 'ratesDesc'], ['backup', 'database-backup', 'backupDesc'], ['settings', 'settings', 'settingsDesc']];
-const SUB_TITLE = { accounts: 'accounts', report: 'report', bonus: 'bonus', rates: 'rateChart', backup: 'backup', settings: 'settings' };
+const MENU = [['sync', 'cloud', 'syncDesc'], ['accounts', 'wallet', 'acctDesc'], ['report', 'chart-column', 'reportDesc'], ['bonus', 'hand-coins', 'bonusDesc'], ['rates', 'sliders-horizontal', 'ratesDesc'], ['backup', 'database-backup', 'backupDesc'], ['settings', 'settings', 'settingsDesc']];
+const SUB_TITLE = { sync: 'sync', accounts: 'accounts', report: 'report', bonus: 'bonus', rates: 'rateChart', backup: 'backup', settings: 'settings' };
 
 VIEWS.more = () => {
   if (SUBS[ui.sub]) return `<div class="narrow">${back()}${SUBS[ui.sub]()}</div>`;
@@ -390,6 +390,29 @@ VIEWS.more = () => {
       <div class="grow"><b>${esc(t(SUB_TITLE[k]))}</b><small>${esc(t(desc))}</small></div>${ic('chevron-right', 'chev')}</li>`).join('')}</ul></div>
     <p class="foot">${esc(t('app'))} ${APP_VERSION}</p></div>`;
 };
+
+SUBS.sync = () => {
+  if (!Sync.configured()) return `<div class="card">${empty('cloud-off', t('syncSetup'))}</div>`;
+  if (Sync.signedIn()) return `<div class="card">
+      <div class="balance"><span class="lbl">${esc(t('signedInAs'))}</span><b class="mail">${esc(Sync.email())}</b><span class="muted small" id="syncStatus">${esc(Sync.statusText())}</span></div>
+      <div class="actions top0"><button class="btn btn-primary" data-act="syncNow">${ic('refresh-cw')}${esc(t('syncNow'))}</button>
+        <button class="btn" data-act="signOut">${ic('log-out')}${esc(t('signOut'))}</button></div></div>
+    <p class="note">${esc(t('syncIntro'))}</p>`;
+  return `<div class="card"><p class="note">${esc(t('syncIntro'))}</p>
+    <form id="authForm" novalidate>
+      <label class="field">${esc(t('email'))}<input id="aEmail" type="email" inputmode="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="120"></label>
+      <label class="field">${esc(t('password'))}<input id="aPass" type="password" autocomplete="current-password" maxlength="100"></label>
+      <button class="btn btn-primary btn-lg" data-act="signIn">${esc(t('signIn'))}</button>
+      <div class="actions fill"><button type="button" class="btn" data-act="signUp">${esc(t('createAccount'))}</button><button type="button" class="btn" data-act="forgot">${esc(t('forgot'))}</button></div>
+    </form></div>`;
+};
+async function authGo(kind) {
+  const email = $('#aEmail').value.trim(), pw = $('#aPass').value;
+  if (!email) { notify(t('authBad'), 'error'); return $('#aEmail').focus(); }
+  if (pw.length < 6) { notify(t('authWeak'), 'error'); return $('#aPass').focus(); }
+  try { await Sync.sign(kind, email, pw); document.activeElement?.blur(); render(); }
+  catch (e) { notify(t(Sync.authMsg(e)), 'error'); }
+}
 
 SUBS.accounts = () => {
   const seg = [['txn', 'farmerAcct'], ['expense', 'expenses'], ['sale', 'sales']];
@@ -657,6 +680,15 @@ const ACT = {
       <tbody>${bills.map(b => `<tr><td>${esc(b.f.code)}</td><td>${esc(b.f.name)}</td><td class="r">${qtyf(b.litres)}</td><td class="r">${n(b.milkAmt)}</td><td class="r">${n(b.bonus)}</td><td class="r">${n(b.ded)}</td><td class="r">${n(b.paid)}</td><td class="r"><b>${n(b.net)}</b></td><td class="sign"></td></tr>`).join('')}
       <tr class="sum"><td>${esc(t('total'))}</td><td></td><td class="r">${qtyf(sum(bills, 'litres'))}</td><td class="r">${n(sum(bills, 'milkAmt'))}</td><td class="r">${n(sum(bills, 'bonus'))}</td><td class="r">${n(sum(bills, 'ded'))}</td><td class="r">${n(sum(bills, 'paid'))}</td><td class="r">${n(sum(bills, 'net'))}</td><td></td></tr></tbody></table></div>`);
   },
+  signIn: () => authGo('signInWithPassword'),
+  signUp: () => authGo('signUp'),
+  forgot: async () => {
+    const email = $('#aEmail').value.trim();
+    if (!email) { notify(t('authBad'), 'error'); return $('#aEmail').focus(); }
+    try { await Sync.sendReset(email); notify(t('resetSent')); } catch (e) { notify(t(Sync.authMsg(e)), 'error'); }
+  },
+  signOut: async () => { if (await ask({ title: t('signOut'), text: t('signOutConfirm'), ok: t('signOut') })) { Sync.signOut(); render(); } },
+  syncNow: () => Sync.run(true),
   picker: () => {
     openDlg(sheetHead(esc(t('selectFarmer'))) + `<div class="search">${ic('search')}<input id="pSearch" type="search" placeholder="${esc(t('search'))}" aria-label="${esc(t('search'))}"></div><div id="pList" class="picklist">${pickListHtml('')}</div>`);
     if (matchMedia('(pointer:fine)').matches) $('#pSearch').focus();
@@ -749,7 +781,7 @@ const ACT = {
   },
   deleteAll: async () => {
     if (!await ask({ title: t('deleteAll'), text: t('deleteAllPrompt'), ok: t('delete'), danger: true, require: 'DELETE' })) return;
-    const { lang, theme } = db.settings; db = blankDb(); Object.assign(db.settings, { lang, theme }); ui.tab = 'home'; ui.sub = ''; save();
+    const { lang, theme } = db.settings; Sync.signOut(); db = blankDb(); Object.assign(db.settings, { lang, theme }); ui.tab = 'home'; ui.sub = ''; save();
   }
 };
 
@@ -771,7 +803,7 @@ document.addEventListener('click', e => {
   const fn = ACT[el.dataset.act];
   if (fn) Promise.resolve(fn(el.dataset, el)).catch(err => { console.error(err); notify(t('errorGeneric'), 'error'); });
 });
-document.addEventListener('submit', e => { e.preventDefault(); if (e.target.id === 'recForm') submitForm(e.target); });
+document.addEventListener('submit', e => { e.preventDefault(); if (e.target.id === 'recForm') submitForm(e.target); else if (e.target.id === 'authForm') ACT.signIn(); });
 document.addEventListener('input', e => {
   const id = e.target.id;
   if (id === 'eCode') {
@@ -816,7 +848,7 @@ async function restoreFrom(input) {
     if (!obj || !Array.isArray(obj.farmers) || !Array.isArray(obj.milk)) throw new Error('shape');
   } catch (err) { return notify(t('badFile'), 'error'); }
   if (!await ask({ title: t('restoreBackup'), text: t('restoreConfirm'), ok: t('restoreBackup'), danger: true })) return;
-  db = normalize(obj); save(); notify(t('restored'));
+  Sync.reset(); db = normalize(obj); save(); notify(t('restored'));
 }
 
 /* ---------- render ---------- */
@@ -827,6 +859,7 @@ function render() {
   $('#logo').innerHTML = ic('droplet');
   const dark = applyTheme();
   $('#themeBtn').innerHTML = ic(dark ? 'sun' : 'moon');
+  Sync.paint(true);
   $('#title').textContent = ui.tab === 'home' ? name : ui.tab === 'more' && SUB_TITLE[ui.sub] ? t(SUB_TITLE[ui.sub]) : t(ui.tab);
   $('#sub').textContent = fdate(today());
   $('#nav').innerHTML = `<div class="brand"><span class="logo">${ic('droplet')}</span><b>${esc(name)}</b></div>` +
@@ -838,5 +871,6 @@ function render() {
 
 render();
 if (recovered) notify(t('recovered'), 'error');
+Sync.start();
 if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
