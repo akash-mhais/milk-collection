@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline web app. All data lives in this browser (localStorage). */
 
-const APP_VERSION = '2.2.0';
+const APP_VERSION = '2.3.0';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -78,7 +78,7 @@ const ui = {
   tab: 'home', sub: '', fFilter: 'all', date: today(), session: new Date().getHours() < 13 ? 'M' : 'E',
   editMilk: null, rateTouched: false, search: '', acct: 'txn',
   billFrom: '', billTo: '', repFrom: '', repTo: '', form: null, lastSlip: null,
-  bonFrom: '', bonTo: '', bonRate: ''
+  bonFrom: '', bonTo: '', bonRate: '', rateType: 'cow'
 };
 
 /* ---------- domain ---------- */
@@ -103,15 +103,43 @@ function tableRate(text, fat) {
 }
 /** Transactions reduce what the dairy owes, except a bonus, which adds to it. */
 const tsum = arr => r2(arr.reduce((a, x) => a + (x.type === 'bonus' ? -1 : 1) * num(x.amount), 0));
-function calcRate(type, fat, snf) {
-  const rc = db.settings.rates[type] || db.settings.rates.cow;
+/* Fat x SNF rate chart: rc.grid = { f0, s0, cells } with fat and SNF counted in tenths (3.5 -> 35). */
+const GRID_DEF = {
+  cow: { f0: 2.5, f1: 6, s0: 7.5, s1: 9.5, bf: 3.5, bs: 8.5, rate: '', fUp: 0.3, fDn: 0.5, sUp: 0.3, sDn: 0.5 },
+  buffalo: { f0: 5, f1: 10, s0: 8, s1: 10, bf: 6, bs: 9, rate: '', fUp: 0.6, fDn: 0.6, sUp: 0.3, sDn: 0.5 }
+};
+const tenths = v => Math.round(num(v) * 10);
+function buildGrid(g) {
+  const f0 = tenths(g.f0), f1 = tenths(g.f1), s0 = tenths(g.s0), s1 = tenths(g.s1), bf = tenths(g.bf), bs = tenths(g.bs);
+  const cells = [];
+  for (let f = f0; f <= f1; f++) {
+    const row = [];
+    for (let sn = s0; sn <= s1; sn++) {
+      const r = num(g.rate) + (f - bf) * num(f >= bf ? g.fUp : g.fDn) + (sn - bs) * num(sn >= bs ? g.sUp : g.sDn);
+      row.push(Math.max(0, r2(r)));
+    }
+    cells.push(row);
+  }
+  return { f0, s0, cells };
+}
+function gridRate(rc, fat, snf) {
+  const g = rc.grid;
+  if (!g || !Array.isArray(g.cells) || !g.cells.length || !num(fat)) return 0;
+  const clamp = (v, n) => Math.min(n - 1, Math.max(0, v));
+  const row = g.cells[clamp(tenths(fat) - g.f0, g.cells.length)] || [];
+  const sn = num(snf) ? tenths(snf) : tenths(rc.gen?.bs ?? 0) || g.s0;   // no SNF typed: use the base SNF column
+  return num(row[clamp(sn - g.s0, row.length)]);
+}
+function rateOf(rc, fat, snf) {
   let r = 0;
-  if (rc.mode === 'table') r = tableRate(rc.table, fat);
+  if (rc.mode === 'grid') r = gridRate(rc, fat, snf);
+  else if (rc.mode === 'table') r = tableRate(rc.table, fat);
   else if (rc.mode === 'fixed') r = num(rc.fixed);
   else if (rc.mode === 'fat') r = num(fat) * num(rc.fatRate);
   else r = num(fat) * num(rc.fatRate) + num(snf) * num(rc.snfRate);
   return r > 0 ? r2(r) : 0;
 }
+const calcRate = (type, fat, snf) => rateOf(db.settings.rates[type] || db.settings.rates.cow, fat, snf);
 const ratesConfigured = () => ['cow', 'buffalo'].some(k => calcRate(k, 4, 8.5) > 0);
 
 /** Amount the dairy owes the farmer. Negative means the farmer owes the dairy. */
@@ -479,20 +507,34 @@ function shiftData() {
   return { list, litres: sum(list, 'qty'), amount: sum(list, 'amount'), fat: avg('fat'), snf: avg('snf') };
 }
 
+const RATE_MODES = [['grid', 'modeGrid'], ['fixed', 'modeFixed'], ['fat', 'modeFat'], ['fatsnf', 'modeFatSnf'], ['table', 'modeTable']];
 SUBS.rates = () => {
-  const rateCard = k => { const rc = db.settings.rates[k]; return `<div class="card">
-    <div class="card-h"><h2>${esc(t(k))}</h2></div>
-    <label class="field">${esc(t('rateMode'))}<select id="rm_${k}" data-rate>
-      ${[['fixed', 'modeFixed'], ['fat', 'modeFat'], ['fatsnf', 'modeFatSnf'], ['table', 'modeTable']].map(([v, l]) => `<option value="${v}"${rc.mode === v ? ' selected' : ''}>${esc(t(l))}</option>`).join('')}</select></label>
-    <div class="row3">
-      <label>${esc(t('fixedRate'))}<input id="rf_${k}" data-rate type="number" inputmode="decimal" step="0.01" min="0" value="${esc(rc.fixed)}"></label>
-      <label>${esc(t('fatRate'))}<input id="ra_${k}" data-rate type="number" inputmode="decimal" step="0.01" min="0" value="${esc(rc.fatRate)}"></label>
-      <label>${esc(t('snfRate'))}<input id="rs_${k}" data-rate type="number" inputmode="decimal" step="0.01" min="0" value="${esc(rc.snfRate)}"></label>
-    </div>
-    <label class="field">${esc(t('rateTable'))}<textarea id="rt_${k}" data-rate rows="5" spellcheck="false" placeholder="3.5 = 30&#10;4.0 = 34&#10;4.5 = 38">${esc(rc.table)}</textarea></label>
-    <p class="note num" id="rx_${k}"></p></div>`; };
-  return `${rateCard('cow')}${rateCard('buffalo')}<button class="btn btn-primary btn-lg" data-act="saveRates">${ic('check')}${esc(t('save'))}</button>`;
+  const k = ui.rateType, rc = db.settings.rates[k];
+  const inp = (id, label, val) => `<label>${esc(t(label))}<input id="${id}" data-rate type="number" inputmode="decimal" step="0.01" min="0" value="${esc(val)}"></label>`;
+  let body = '';
+  if (rc.mode === 'fixed') body = `<div class="field">${inp('rf', 'fixedRate', rc.fixed)}</div>`;
+  else if (rc.mode === 'fat') body = `<div class="field">${inp('ra', 'fatRate', rc.fatRate)}</div>`;
+  else if (rc.mode === 'fatsnf') body = `<div class="row2">${inp('ra', 'fatRate', rc.fatRate)}${inp('rs', 'snfRate', rc.snfRate)}</div>`;
+  else if (rc.mode === 'table') body = `<label class="field">${esc(t('rateTable'))}<textarea id="rt" data-rate rows="6" spellcheck="false" placeholder="3.5 = 30&#10;4.0 = 34&#10;4.5 = 38">${esc(rc.table)}</textarea></label>`;
+  const grid = rc.mode === 'grid';
+  return `<div class="chips">${chipBtn('rateType', 'cow', t('cow'), k === 'cow')}${chipBtn('rateType', 'buffalo', t('buffalo'), k === 'buffalo')}</div>
+    <div class="card"><label class="field${grid ? ' last0' : ''}">${esc(t('rateMode'))}<select id="rMode">
+      ${RATE_MODES.map(([v, l]) => `<option value="${v}"${rc.mode === v ? ' selected' : ''}>${esc(t(l))}</option>`).join('')}</select></label>
+      ${grid ? '' : `${body}<p class="note num" id="rx"></p><button class="btn btn-primary btn-lg" data-act="saveRates">${ic('check')}${esc(t('save'))}</button>`}</div>
+    ${grid ? gridHtml(k, rc) : ''}`;
 };
+function gridHtml(k, rc) {
+  const g = rc.grid;
+  if (!g || !Array.isArray(g.cells) || !g.cells.length) {
+    return `<div class="card">${empty('sliders-horizontal', t('gridEmpty'), `<button class="btn btn-primary" data-act="gridFill">${ic('pencil')}${esc(t('fillChart'))}</button>`)}</div>`;
+  }
+  const bf = tenths(rc.gen?.bf ?? -1), bs = tenths(rc.gen?.bs ?? -1), d1 = n => (n / 10).toFixed(1);
+  return `<div class="card flush"><div class="card-h"><h2>${esc(t(k))} · <span class="num">${money(g.cells[0][0])}</span></h2>
+      <button class="btn btn-sm" data-act="gridFill">${ic('pencil')}${esc(t('edit'))}</button></div>
+    <p class="note pad">${esc(t('gridHint'))}</p>
+    <div class="gridwrap" id="gridWrap"><table class="grid num"><thead><tr><th>${esc(t('fat'))}/${esc(t('snf'))}</th>${g.cells[0].map((_, j) => `<th>${d1(g.s0 + j)}</th>`).join('')}</tr></thead>
+      <tbody>${g.cells.map((row, i) => `<tr><th>${d1(g.f0 + i)}</th>${row.map((v, j) => `<td data-act="gridCell" data-f="${i}" data-s="${j}"${g.f0 + i === bf && g.s0 + j === bs ? ' class="base"' : ''}>${num(v).toFixed(2)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>`;
+}
 
 SUBS.backup = () => `<div class="card">
     <p class="note">${esc(t('dataNote'))}</p>
@@ -776,8 +818,44 @@ const ACT = {
     ui.billFrom = ''; save(); notify(t('settingsSaved'));
   },
   saveRates: () => {
-    for (const k of ['cow', 'buffalo']) db.settings.rates[k] = { mode: $('#rm_' + k).value, fixed: $('#rf_' + k).value, fatRate: $('#ra_' + k).value, snfRate: $('#rs_' + k).value, table: $('#rt_' + k).value };
+    const rc = db.settings.rates[ui.rateType];
+    for (const [id, key] of [['rf', 'fixed'], ['ra', 'fatRate'], ['rs', 'snfRate'], ['rt', 'table']]) { const el = $('#' + id); if (el) rc[key] = el.value; }
     save(); notify(t('settingsSaved'));
+  },
+  rateType: d => { ui.rateType = d.v; render(); },
+  gridFill: () => {
+    const k = ui.rateType, rc = db.settings.rates[k], g = { ...GRID_DEF[k], ...(rc.gen || {}) };
+    const f = (id, label, step = '0.1') => `<label>${esc(t(label))}<input id="g_${id}" type="number" inputmode="decimal" step="${step}" min="0" value="${esc(g[id])}"></label>`;
+    openDlg(sheetHead(`${esc(t('fillChart'))} <small>· ${esc(t(k))}</small>`) + `
+      <div class="row2">${f('f0', 'fatFrom')}${f('f1', 'fatTo')}</div>
+      <div class="row2">${f('s0', 'snfFrom')}${f('s1', 'snfTo')}</div>
+      <div class="row3">${f('bf', 'baseFat')}${f('bs', 'baseSnf')}${f('rate', 'baseRate', '0.01')}</div>
+      <div class="row2">${f('fUp', 'fatUp', '0.01')}${f('fDn', 'fatDn', '0.01')}</div>
+      <div class="row2">${f('sUp', 'snfUp', '0.01')}${f('sDn', 'snfDn', '0.01')}</div>
+      ${rc.grid ? `<p class="note">${esc(t('gridReplace'))}</p>` : ''}
+      <div class="actions end"><button class="btn" data-act="closeDlg">${esc(t('cancel'))}</button><button class="btn btn-primary" data-act="gridApply">${ic('check')}${esc(t('fillChart'))}</button></div>`);
+  },
+  gridApply: () => {
+    const g = {}; for (const id of Object.keys(GRID_DEF.cow)) g[id] = num($('#g_' + id).value);
+    const rows = tenths(g.f1) - tenths(g.f0) + 1, cols = tenths(g.s1) - tenths(g.s0) + 1;
+    if (!(g.rate > 0) || rows < 1 || cols < 1 || rows > 120 || cols > 60 || !(g.f0 > 0) || !(g.s0 > 0)) return notify(t('gridBad'), 'error');
+    const rc = db.settings.rates[ui.rateType];
+    rc.gen = g; rc.grid = buildGrid(g); rc.mode = 'grid';
+    closeDlg(); save(); notify(t('saved'));
+  },
+  gridCell: d => {
+    const g = db.settings.rates[ui.rateType].grid, i = +d.f, j = +d.s;
+    openDlg(sheetHead(`${esc(t('fat'))} ${((g.f0 + i) / 10).toFixed(1)} · ${esc(t('snf'))} ${((g.s0 + j) / 10).toFixed(1)}`) + `
+      <label class="field">${esc(t('rate'))} (₹)<input id="gV" class="big" type="number" inputmode="decimal" step="0.01" min="0" value="${num(g.cells[i][j]).toFixed(2)}"></label>
+      <div class="actions end"><button class="btn" data-act="closeDlg">${esc(t('cancel'))}</button><button class="btn btn-primary" data-act="gridSet" data-f="${i}" data-s="${j}">${ic('check')}${esc(t('save'))}</button></div>`);
+    $('#gV').select();
+  },
+  gridSet: d => {
+    const v = num($('#gV').value); if (!(v > 0)) return notify(t('amountReq'), 'error');
+    db.settings.rates[ui.rateType].grid.cells[+d.f][+d.s] = r2(v);
+    const w = $('#gridWrap'), pos = [w?.scrollLeft || 0, w?.scrollTop || 0, window.scrollY];
+    closeDlg(); save();
+    const w2 = $('#gridWrap'); if (w2) { w2.scrollLeft = pos[0]; w2.scrollTop = pos[1]; } window.scrollTo(0, pos[2]);
   },
   deleteAll: async () => {
     if (!await ask({ title: t('deleteAll'), text: t('deleteAllPrompt'), ok: t('delete'), danger: true, require: 'DELETE' })) return;
@@ -786,13 +864,11 @@ const ACT = {
 };
 
 function rateExamples() {
-  for (const k of ['cow', 'buffalo']) {
-    const el = $('#rx_' + k); if (!el) continue;
-    const mode = $('#rm_' + k).value, fx = num($('#rf_' + k).value), fa = num($('#ra_' + k).value), sn = num($('#rs_' + k).value);
-    const fat = k === 'cow' ? 4 : 6.5, snf = k === 'cow' ? 8.5 : 9;
-    const r = mode === 'table' ? tableRate($('#rt_' + k).value, fat) : mode === 'fixed' ? fx : mode === 'fat' ? fat * fa : fat * fa + snf * sn;
-    el.textContent = `${t('example')}: ${t('fat')} ${fat}, ${t('snf')} ${snf} = ${money(r)} / L`;
-  }
+  const el = $('#rx'); if (!el) return;
+  const k = ui.rateType, rc = { ...db.settings.rates[k] };
+  for (const [id, key] of [['rf', 'fixed'], ['ra', 'fatRate'], ['rs', 'snfRate'], ['rt', 'table']]) { const i = $('#' + id); if (i) rc[key] = i.value; }
+  const fat = k === 'cow' ? 4 : 6.5, snf = k === 'cow' ? 8.5 : 9;
+  el.textContent = `${t('example')}: ${t('fat')} ${fat}, ${t('snf')} ${snf} = ${money(rateOf(rc, fat, snf))} / L`;
 }
 
 /* ---------- events ---------- */
@@ -818,7 +894,8 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => {
   const id = e.target.id, v = e.target.value;
-  if (id === 'eDate') { ui.date = v || today(); ui.editMilk = null; render(); }
+  if (id === 'rMode') { db.settings.rates[ui.rateType].mode = v; save(); }
+  else if (id === 'eDate') { ui.date = v || today(); ui.editMilk = null; render(); }
   else if (id === 'bFrom' || id === 'bTo') { if (v) { ui[id === 'bFrom' ? 'billFrom' : 'billTo'] = v; render(); } }
   else if (id === 'nFrom' || id === 'nTo') { if (v) { ui[id === 'nFrom' ? 'bonFrom' : 'bonTo'] = v; render(); } }
   else if (id === 'rFrom' || id === 'rTo') { if (v) { ui[id === 'rFrom' ? 'repFrom' : 'repTo'] = v; render(); } }
@@ -828,6 +905,7 @@ document.addEventListener('change', e => {
 // On the entry form, Enter moves to the next field and saves from the rate field.
 document.addEventListener('keydown', e => {
   if (e.key !== 'Enter') return;
+  if (e.target.id === 'gV') { e.preventDefault(); return $('[data-act=gridSet]').click(); }
   const order = ['eCode', 'eQty', 'eFat', 'eSnf', 'eRate'], i = order.indexOf(e.target.id);
   if (i < 0) return;
   e.preventDefault();

@@ -1,5 +1,5 @@
 // Offline support. Bump CACHE whenever any file below changes, so phones pick up the new version.
-const CACHE = 'milk-collection-v7';
+const CACHE = 'milk-collection-v8';
 const FILES = [
   './', 'index.html', 'styles.css', 'icons.js', 'i18n.js', 'sync-config.js', 'sync.js', 'app.js', 'manifest.json',
   'fonts/inter-latin-wght-normal.woff2', 'fonts/inter-latin-ext-wght-normal.woff2',
