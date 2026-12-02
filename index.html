@@ -19,11 +19,12 @@
 </head>
 <body>
 <nav id="nav" aria-label="Main"></nav>
-<header id="top"><span class="logo" id="logo"></span><h1 id="title">Milk Collection</h1><span id="sub"></span><button type="button" id="syncBtn" class="btn btn-icon" data-act="goSub" data-v="sync" aria-label="Sync" hidden></button><button type="button" id="themeBtn" class="btn btn-icon" data-act="toggleTheme" aria-label="Light or dark"></button></header>
+<header id="top"><span class="logo" id="logo"></span><h1 id="title">Milk Collection</h1><span id="sub"></span><button type="button" id="syncBtn" class="btn btn-icon" data-act="goSub" data-v="sync" aria-label="Sync" hidden></button><button type="button" id="lockBtn" class="btn btn-icon" data-act="lockNow" aria-label="Lock" hidden></button><button type="button" id="themeBtn" class="btn btn-icon" data-act="toggleTheme" aria-label="Light or dark"></button></header>
 <main id="view"></main>
 <dialog id="dlg" class="sheet"><div id="dlgBody"></div></dialog>
 <dialog id="ask" class="modal"></dialog>
 <div id="toast" role="status" aria-live="polite" hidden></div>
+<div id="lock" hidden></div>
 <div id="print"></div>
 <div id="recap"></div>
 <input type="file" id="photoFile" accept="image/*" hidden>
@@ -31,6 +32,7 @@
 <noscript>This app needs JavaScript.</noscript>
 <script src="icons.js"></script>
 <script src="i18n.js"></script>
+<script src="store.js"></script>
 <script src="vendor/firebase-app-compat.js"></script>
 <script src="vendor/firebase-auth-compat.js"></script>
 <script src="sync-config.js"></script>

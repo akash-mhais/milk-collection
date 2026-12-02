@@ -6,14 +6,14 @@
 const Sync = (() => {
   const AUTH_KEY = 'milkCollection.v2.auth', BASE_KEY = 'milkCollection.v2.base', LAST_UID_KEY = 'milkCollection.v2.lastUid', PORTAL_KEY = 'milkCollection.v2.portal';
   const cfg = typeof SYNC_CONFIG === 'object' && SYNC_CONFIG ? SYNC_CONFIG : {};
-  const CORE = ['farmers', 'txns', 'expenses', 'sales'];
+  const CORE = ['farmers', 'txns', 'expenses', 'sales', 'loans', 'stock', 'log'];
   const LOCAL_SETTINGS = ['theme', 'lastBackup'];   // stay on this phone only
   const CHUNK = 400;
 
-  const read = k => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } };
-  const write = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* best effort */ } };
+  const read = k => { try { return JSON.parse(Store.get(k) || 'null'); } catch (e) { return null; } };
+  const write = (k, v) => { if (v == null) Store.remove(k); else Store.set(k, JSON.stringify(v)); };
 
-  let auth = read(AUTH_KEY);     // { uid, label, last }: remembered so the screen is right before the library wakes up
+  let auth = null;               // { uid, label, last }: remembered so the screen is right before the library wakes up
   let fa = null, user = null, otp = null, verifier = null;
   let state = 'idle';            // idle | syncing | offline | error
   let running = false, again = false, timer = 0, pendingRender = false;
@@ -77,7 +77,7 @@ const Sync = (() => {
       if (auth) { setAuth(null); write(BASE_KEY, null); state = 'idle'; refresh(); }
       return;
     }
-    const prev = localStorage.getItem(LAST_UID_KEY);
+    const prev = Store.get(LAST_UID_KEY);
     if (prev && prev !== u.uid && (db.farmers.length || db.milk.length)) {
       // This phone still holds another account's register: never mix two dairies without asking.
       if (!await ask({ title: t('otherAccount'), text: t('otherAccountText'), ok: t('continue'), danger: true })) { fa.signOut(); return; }
@@ -85,7 +85,7 @@ const Sync = (() => {
     user = u;
     const label = u.email || u.phoneNumber || u.displayName || '';
     if (!auth || auth.uid !== u.uid) { write(BASE_KEY, null); setAuth({ uid: u.uid, label, last: 0 }); }
-    try { localStorage.setItem(LAST_UID_KEY, u.uid); } catch (e) { /* ignore */ }
+    Store.set(LAST_UID_KEY, u.uid);
     refresh();
     run(false);
   }
@@ -298,6 +298,7 @@ const Sync = (() => {
   /* ---------- triggers ---------- */
   function touch() { if (!configured() || !auth) return; clearTimeout(timer); timer = setTimeout(() => run(false), 2500); }
   function start() {
+    auth = read(AUTH_KEY);
     paint();
     if (!configured()) return;
     init();

@@ -4,6 +4,9 @@ A milk collection register for small dairies and collection centres. It runs in 
 
 - Home dashboard: today's collection, 7-day chart and farmers who have not yet poured
 - Daily milk entry by farmer code, with rate filled in from a cow/buffalo rate chart
+- App lock PIN with a limited staff PIN, and an edit history of corrections and deletions
+- CLR to SNF, rate charts scheduled from a date, rate chart paste from Excel, Bluetooth slip printing (experimental)
+- Pay all, bank payment file, send all bills on WhatsApp, loans with instalments, feed stock, dispatch shortage, yearly statement
 - Farmer photo, and a separate farmer page where each farmer logs in to see only their own records
 - Farmer profile: search by name, ID or mobile; milk entries, quality averages, account, past bills and bank details
 - Bills for 10-day, 15-day or monthly cycles: milk amount minus advances, deductions and payments
@@ -30,11 +33,11 @@ Upload the whole folder, unchanged, to any static host that serves over HTTPS (N
 
 The live copy at https://akash-mhais.github.io/milk-collection/ is served from the `gh-pages` branch: push every change to both `main` and `gh-pages`.
 
-After changing any file, bump `CACHE` in `sw.js` (for example `milk-collection-v14`) so installed phones pick up the new version.
+After changing any file, bump `CACHE` in `sw.js` (for example `milk-collection-v16`) so installed phones pick up the new version.
 
 ## Where the data lives
 
-All data is stored in the browser on the device that entered it (`localStorage`). Until someone signs in (below), nothing leaves the phone.
+All data is stored in the browser on the device that entered it (IndexedDB, through `store.js`; data saved by older versions in `localStorage` is moved across automatically). Until someone signs in (below), nothing leaves the phone.
 
 - **Backup:** More > Backup > Download backup saves a JSON file. Restore it on any device from the same screen.
 - **Safety copy:** once a day the app keeps a copy of the data as it was before the first change of that day, and falls back to it if the main copy cannot be read.
@@ -72,16 +75,17 @@ Testing sign-in and sync without touching real accounts: run `firebase emulators
 | `index.html` | Page shell and security policy |
 | `styles.css` | Design tokens and components |
 | `app.js` | All app logic |
+| `store.js` | On-device storage (IndexedDB with a localStorage fallback) |
 | `i18n.js` | Translations |
 | `sync.js`, `sync-config.js` | Sign-in, cloud sync and the Firebase project settings |
 | `vendor/` | Firebase sign-in library |
 | `firebase.json`, `database.rules.json` | Firebase hosting, sign-in providers and database rules |
-| `icons.js` | Icon set (generated from Lucide) |
+| `icons.js` | Icon set (generated from Phosphor Icons) |
 | `farmer.html`, `farmer.js`, `farmer.webmanifest` | The farmer's own read-only page |
 | `sw.js`, `manifest.json` | Offline support and install metadata |
 
 ## Credits
 
-- Icons: [Lucide](https://lucide.dev), ISC License (`licenses/LUCIDE-LICENSE.txt`)
+- Icons: [Phosphor Icons](https://phosphoricons.com), MIT License (`licenses/PHOSPHOR-LICENSE.txt`)
 - Sign-in: [Firebase JavaScript SDK](https://firebase.google.com), Apache License 2.0 (`licenses/FIREBASE-LICENSE.txt`)
 - Typeface: [Inter](https://rsms.me/inter/), SIL Open Font License 1.1 (`licenses/INTER-LICENSE.txt`)
