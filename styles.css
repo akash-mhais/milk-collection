@@ -305,6 +305,13 @@ th.sign,td.sign{min-width:90px}
 .balance b.neg{color:var(--neg)}
 .balance b.mail{font-size:17px;letter-spacing:0;color:var(--ink);word-break:break-all}
 
+.prof-h{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+.prof-h h2{font-size:19px;font-weight:700;letter-spacing:-.02em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prof-h small{display:block;font-size:13px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prof-h .avatar{width:52px;height:52px;font-size:17px}
+.kv.wrap dd{white-space:normal;word-break:break-word;max-width:60vw}
+.list .code .ic{width:18px;height:18px}
+
 /* ---------- muster bill ---------- */
 .bill-head{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;padding-bottom:10px;margin-bottom:10px;border-bottom:2px solid var(--ink)}
 .bill-head h3{font-size:20px}

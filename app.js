@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline web app. All data lives in this browser (localStorage). */
 
-const APP_VERSION = '3.0.0';
+const APP_VERSION = '3.1.0';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -78,7 +78,7 @@ const ui = {
   tab: 'home', sub: '', fFilter: 'all', date: today(), session: new Date().getHours() < 13 ? 'M' : 'E',
   editMilk: null, rateTouched: false, search: '', acct: 'txn',
   billFrom: '', billTo: '', repFrom: '', repTo: '', form: null, lastSlip: null,
-  bonFrom: '', bonTo: '', bonRate: '', rateType: 'cow', authTab: 'phone', otpFor: ''
+  bonFrom: '', bonTo: '', bonRate: '', rateType: 'cow', authTab: 'phone', otpFor: '', farmer: '', fTab: 'milk', fp: 'thisCycle'
 };
 
 /* ---------- domain ---------- */
@@ -169,8 +169,16 @@ function billFor(f, from, to) {
 }
 const billsFor = (from, to) => [...db.farmers].sort(codeSort).map(f => billFor(f, from, to))
   .filter(b => b.pm.length || b.pt.length || Math.abs(b.opening) > 0.004);
-const filterFarmers = q => [...db.farmers].sort(codeSort)
-  .filter(f => !q || [f.code, f.name, f.village, f.phone].some(v => String(v || '').toLowerCase().includes(q)));
+function filterFarmers(q) {
+  const toks = String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
+  const list = [...db.farmers].sort(codeSort).filter(f => {
+    const hay = [f.code, f.name, f.village, f.phone, String(f.phone || '').replace(/\D/g, ''), f.upi].join(' ').toLowerCase();
+    return toks.every(k => hay.includes(k));
+  });
+  const exact = toks.length === 1 ? list.findIndex(f => String(f.code).toLowerCase() === toks[0]) : -1;
+  if (exact > 0) list.unshift(list.splice(exact, 1)[0]);   // an exact ID match goes first
+  return list;
+}
 
 /* ---------- feedback: toast, sheet, confirm ---------- */
 let toastTimer;
@@ -240,12 +248,12 @@ const back = () => `<button class="back" data-act="sub" data-v="">${ic('arrow-le
 const chipBtn = (act, v, label, on) => `<button class="chip${on ? ' on' : ''}" data-act="${act}" data-v="${v}" aria-pressed="${!!on}">${esc(label)}</button>`;
 
 /** Stacked morning/evening bars for each day from `from` to `to` (at most 31 days). */
-function chart(from, to) {
+function chart(from, to, fid) {
   const days = [];
   for (let d = to; d >= from && days.length < 31; d = addDays(d, -1)) days.unshift(d);
   if (!days.length) return '';
   const tot = {};
-  for (const m of db.milk) if (m.date >= days[0] && m.date <= to) { const k = m.date + m.session; tot[k] = (tot[k] || 0) + num(m.qty); }
+  for (const m of db.milk) if (m.date >= days[0] && m.date <= to && (!fid || m.farmer === fid)) { const k = m.date + m.session; tot[k] = (tot[k] || 0) + num(m.qty); }
   const items = days.map(d => ({ d, m: tot[d + 'M'] || 0, e: tot[d + 'E'] || 0 }));
   const max = Math.max(1, ...items.map(x => x.m + x.e));
   const wd = new Intl.DateTimeFormat(locale(), { weekday: 'short' });
@@ -261,7 +269,7 @@ const milkRow = (m, act = 'editMilk') => { const f = farmerById(m.farmer); retur
   <li class="tap${m.id === ui.editMilk ? ' sel' : ''}" data-act="${act}" data-id="${m.id}"><span class="code num">${esc(f?.code ?? '?')}</span>
     <div class="grow"><b>${esc(f?.name ?? '—')}</b><small class="num">${qtyf(m.qty)} L${m.fat ? ' · ' + esc(t('fat')) + ' ' + esc(m.fat) : ''}${m.snf ? ' · ' + esc(t('snf')) + ' ' + esc(m.snf) : ''} · ${money(m.rate)}</small></div>
     <div class="amt num">${money(m.amount)}</div></li>`; };
-const pendingFor = (date, session) => { const done = new Set(db.milk.filter(m => m.date === date && m.session === session).map(m => m.farmer)); return [...db.farmers].sort(codeSort).filter(f => !done.has(f.id)); };
+const pendingFor = (date, session) => { const done = new Set(db.milk.filter(m => m.date === date && m.session === session).map(m => m.farmer)); return [...db.farmers].sort(codeSort).filter(f => !done.has(f.id) && f.status !== 'inactive'); };
 const pendingHtml = (pend, limit) => pend.length
   ? `<div class="chips wrap">${pend.slice(0, limit).map(f => `<button class="chip" data-act="pick" data-id="${f.id}"><b class="num">${esc(f.code)}</b>${esc(f.name)}</button>`).join('')}${pend.length > limit ? `<span class="chip ghost num">+${pend.length - limit}</span>` : ''}</div>`
   : `<p class="done">${ic('circle-check')}<span>${esc(t('allDone'))}</span></p>`;
@@ -366,6 +374,9 @@ VIEWS.entry = () => {
 };
 
 VIEWS.farmers = () => {
+  const pf = ui.farmer && farmerById(ui.farmer);
+  if (pf) return farmerProfile(pf);
+  ui.farmer = '';
   const bals = db.farmers.map(f => balance(f.id));
   const total = r2(bals.reduce((s, b) => s + Math.max(0, b), 0));
   return `<div class="narrow">
@@ -381,8 +392,65 @@ function farmerListHtml() {
   if (!list.length) return empty(db.farmers.length ? 'search' : 'users', t(db.farmers.length ? 'noMatch' : 'noFarmers'));
   return `<ul class="list">${list.map(([f, b]) => `
     <li class="tap" data-act="passbook" data-id="${f.id}">${avatar(f)}
-      <div class="grow"><b>${esc(f.name)}</b><small><span class="num">#${esc(f.code)}</span>${esc([f.village, t(f.type || 'cow')].filter(Boolean).map(x => ' · ' + x).join(''))}</small></div>
-      <div class="amt">${balHtml(b)}</div>${ic('chevron-right', 'chev')}</li>`).join('')}</ul>`;
+      <div class="grow"><b>${esc(f.name)}</b><small><span class="num">#${esc(f.code)}</span>${esc([f.phone, f.village, t(f.type || 'cow')].filter(Boolean).map(x => ' · ' + x).join(''))}</small></div>
+      <div class="amt">${f.status === 'inactive' ? `<span class="pill neg">${esc(t('st_inactive'))}</span>` : balHtml(b)}</div>${ic('chevron-right', 'chev')}</li>`).join('')}</ul>`;
+}
+
+function farmerPeriods(f) {
+  const first = [...db.milk, ...db.txns].filter(x => x.farmer === f.id).reduce((a, x) => x.date < a ? x.date : a, today());
+  return { ...billPresets(), allTime: [first, today()] };
+}
+function farmerProfile(f) {
+  const periods = farmerPeriods(f), [from, to] = periods[ui.fp] || periods.thisCycle;
+  const inP = x => x.farmer === f.id && x.date >= from && x.date <= to;
+  const ms = db.milk.filter(inP).sort(byDate).reverse(), ts = db.txns.filter(inP).sort(byDate).reverse();
+  const bal = balance(f.id), litres = sum(ms, 'qty'), amt = sum(ms, 'amount');
+  const wavg = k => { const r = ms.filter(m => num(m[k]) > 0), w = sum(r, 'qty'); return w ? (r.reduce((a, m) => a + num(m[k]) * num(m.qty), 0) / w).toFixed(k === 'rate' ? 2 : 1) : '–'; };
+  const tabs = [['milk', 'milkEntries'], ['account', 'accountTab'], ['bills', 'bills'], ['details', 'details']];
+  let body = '';
+  if (ui.fTab === 'milk') {
+    body = `<div class="card flush"><div class="card-h"><h2>${esc(t('milkEntries'))}</h2><span class="num">${ms.length}</span></div>
+      ${ms.length ? `<div class="actions pad"><button class="btn btn-sm" data-act="printFarmer">${ic('printer')}${esc(t('printStatement'))}</button></div>
+      <ul class="list">${ms.slice(0, 300).map(m => `<li class="tap" data-act="openMilk" data-id="${m.id}"><span class="code">${ic(m.session === 'M' ? 'sun' : 'moon')}</span>
+        <div class="grow"><b>${esc(fday(m.date))} · ${esc(sessName(m.session))}</b><small class="num">${esc(t('fat'))} ${esc(m.fat || '–')} · ${esc(t('snf'))} ${esc(m.snf || '–')} · ${money(m.rate)}</small></div>
+        <div class="amt"><span class="num">${qtyf(m.qty)} L</span><small class="num">${money(m.amount)}</small></div></li>`).join('')}</ul>` : empty('milk', t('noEntries'))}</div>`;
+  } else if (ui.fTab === 'account') {
+    const tot = k => sum(ts.filter(x => k.includes(x.type)), 'amount');
+    body = `<div class="card metrics three">${metric(t('deductions'), money(tot(['advance', 'deduction'])))}${metric(t('paid'), money(tot(['payment'])))}${metric(t('bonus'), money(tot(['bonus'])))}</div>
+      <div class="toolbar"><button class="btn" data-act="addRec" data-kind="product" data-farmer="${f.id}">${ic('truck')}${esc(t('addProduct'))}</button>
+        <button class="btn btn-primary" data-act="addRec" data-kind="txn" data-farmer="${f.id}">${ic('plus')}${esc(t('addTxn'))}</button></div>
+      <div class="card flush">${ts.length ? `<ul class="list">${ts.map(x => `<li class="tap" data-act="editRec" data-kind="txn" data-id="${x.id}">
+        <div class="grow"><b>${esc(t('s_' + x.type))}</b><small>${esc(fday(x.date))}${x.note ? ' · ' + esc(x.note) : ''}</small></div>
+        <div class="amt num${x.type === 'bonus' ? '' : ' neg'}">${x.type === 'bonus' ? '+' : '−'}${money(x.amount)}</div>${ic('chevron-right', 'chev')}</li>`).join('')}</ul>` : empty('hand-coins', t('noEntries'))}</div>`;
+  } else if (ui.fTab === 'bills') {
+    const rows = []; let p = cyclePeriod();
+    for (let i = 0; i < 12; i++) { const b = billFor(f, p[0], p[1]); if (b.pm.length || b.pt.length) rows.push([p, b]); p = cyclePeriod(toDate(addDays(p[0], -1))); }
+    body = `<div class="card flush">${rows.length ? `<ul class="list">${rows.map(([[a, z], b]) => `<li class="tap" data-act="viewBillP" data-id="${f.id}" data-from="${a}" data-to="${z}"><span class="stat-ic">${ic('receipt-text')}</span>
+        <div class="grow"><b>${esc(fday(a))} – ${esc(fdate(z))}</b><small class="num">${qtyf(b.litres)} L · ${money(b.milkAmt)}</small></div>
+        <div class="amt"><span class="num${b.net < 0 ? ' neg' : ''}">${money(Math.abs(b.net))}</span><span class="pill ${b.net > 0 ? 'due' : b.net < 0 ? 'neg' : 'ok'}">${esc(t(b.net > 0 ? 'due' : b.net < 0 ? 'farmerOwes' : 'paid'))}</span></div>${ic('chevron-right', 'chev')}</li>`).join('')}</ul>` : empty('receipt-text', t('noBills'))}</div>`;
+  } else {
+    const row = (k, v) => `<dt>${esc(t(k))}</dt><dd>${esc(v || '–')}</dd>`;
+    body = `<div class="card"><dl class="kv wrap">${row('code', f.code)}${row('name', f.name)}${row('phone', f.phone)}${row('village', f.village)}${row('milkType', t(f.type || 'cow'))}
+      ${row('status', t('st_' + (f.status || 'active')))}${row('joined', f.joined ? fdate(f.joined) : '')}${row('upiId', f.upi)}${row('bankName', f.bankName)}${row('bankAcc', f.bankAcc)}${row('ifsc', f.ifsc)}${row('note', f.note)}</dl>
+      <div class="actions"><button class="btn btn-primary" data-act="editFarmer" data-id="${f.id}">${ic('pencil')}${esc(t('edit'))}</button></div></div>`;
+  }
+  const tel = String(f.phone || '').replace(/[^\d+]/g, '');
+  return `<div class="narrow"><button class="back" data-act="farmerBack">${ic('arrow-left')}${esc(t('farmers'))}</button>
+    <div class="card"><div class="prof-h">${avatar(f)}<div class="grow"><h2>${esc(f.name)}</h2>
+        <small><span class="num">#${esc(f.code)}</span>${esc([t(f.type || 'cow'), f.village, f.phone].filter(Boolean).map(x => ' · ' + x).join(''))}</small></div>
+        ${f.status === 'inactive' ? `<span class="pill neg">${esc(t('st_inactive'))}</span>` : ''}</div>
+      <div class="balance"><span class="lbl">${esc(t(bal < 0 ? 'farmerOwes' : 'payable'))}</span><b class="num${bal < 0 ? ' neg' : ''}">${money(Math.abs(bal))}</b></div>
+      <div class="actions top0"><button class="btn btn-sm btn-primary" data-act="pick" data-id="${f.id}">${ic('plus')}${esc(t('newEntry'))}</button>
+        <button class="btn btn-sm" data-act="addRec" data-kind="txn" data-farmer="${f.id}">${ic('hand-coins')}${esc(t('addTxn'))}</button>
+        ${tel ? `<a class="btn btn-sm" href="tel:${esc(tel)}">${ic('phone')}${esc(t('call'))}</a>` : ''}
+        <button class="btn btn-sm" data-act="waStatement" data-id="${f.id}">${ic('send')}WhatsApp</button>
+        <button class="btn btn-sm" data-act="editFarmer" data-id="${f.id}">${ic('pencil')}${esc(t('edit'))}</button></div></div>
+    <div class="chips">${Object.keys(periods).map(k => chipBtn('fp', k, t(k), ui.fp === k)).join('')}</div>
+    <div class="card metrics three">${metric(t('litres'), qtyf(litres) + ' L')}${metric(t('milkAmt'), money(amt))}${metric(t('daysPoured'), new Set(ms.map(m => m.date)).size)}</div>
+    <div class="card metrics three">${metric(t('avgFat'), wavg('fat'))}${metric(t('avgSnf'), wavg('snf'))}${metric(t('avgRate'), litres ? money(amt / litres) : '–')}</div>
+    <div class="card"><div class="card-h"><h2>${esc(t('last14'))}</h2></div>${chart(addDays(today(), -13), today(), f.id)}</div>
+    <div class="seg" role="group">${tabs.map(([k, l]) => `<button data-act="fTab" data-v="${k}" class="${ui.fTab === k ? 'on' : ''}">${esc(t(l))}</button>`).join('')}</div>
+    ${body}</div>`;
 }
 
 VIEWS.bills = () => {
@@ -666,7 +734,7 @@ function billHtml(b, from, to) {
 /* ---------- record forms (farmer, txn, expense, sale) ---------- */
 // field: [key, input type, label key, select options, option label prefix]
 const FORMS = {
-  farmer: { store: 'farmers', title: 'addFarmer', fields: [['code', 'text', 'code'], ['name', 'text', 'name'], ['phone', 'tel', 'phone'], ['village', 'text', 'village'], ['type', 'select', 'milkType', ['cow', 'buffalo'], ''], ['upi', 'text', 'upiId']] },
+  farmer: { store: 'farmers', title: 'addFarmer', fields: [['code', 'text', 'code'], ['name', 'text', 'name'], ['phone', 'tel', 'phone'], ['village', 'text', 'village'], ['type', 'select', 'milkType', ['cow', 'buffalo'], ''], ['status', 'select', 'status', ['active', 'inactive'], 'st_'], ['joined', 'date', 'joined'], ['upi', 'text', 'upiId'], ['bankName', 'text', 'bankName'], ['bankAcc', 'text', 'bankAcc'], ['ifsc', 'text', 'ifsc'], ['note', 'text', 'note']] },
   txn: { store: 'txns', title: 'addTxn', fields: [['date', 'date', 'date'], ['farmer', 'farmer', 'farmer'], ['type', 'select', 'type', ['advance', 'deduction', 'payment', 'bonus'], ''], ['amount', 'number', 'amount'], ['note', 'text', 'note']] },
   expense: { store: 'expenses', title: 'addExpense', fields: [['date', 'date', 'date'], ['category', 'select', 'category', EXP_CATS, 'cat_'], ['amount', 'number', 'amount'], ['note', 'text', 'note']] },
   product: { store: 'txns', title: 'addProduct', fields: [['date', 'date', 'date'], ['farmer', 'farmer', 'farmer'], ['item', 'text', 'item'], ['qty', 'number', 'qty'], ['rate', 'number', 'rate']] },
@@ -676,7 +744,7 @@ function nextCode() { return String(db.farmers.reduce((mx, f) => Math.max(mx, Ma
 function openForm(kind, rec = {}) {
   const F = FORMS[kind];
   ui.form = { kind, id: rec.id || null };
-  const d = { date: today(), ...(kind === 'product' ? { item: t('cattleFeed') } : {}), ...(kind === 'farmer' && !rec.id ? { code: nextCode(), type: 'cow' } : {}), ...rec };
+  const d = { date: today(), ...(kind === 'product' ? { item: t('cattleFeed') } : {}), ...(kind === 'farmer' && !rec.id ? { code: nextCode(), type: 'cow', status: 'active', joined: today() } : {}), ...rec };
   const field = ([k, ty, lab, opts, pre]) => {
     const v = d[k] ?? '';
     if (ty === 'select') return `<label>${esc(t(lab))}<select name="${k}">${opts.map(o => `<option value="${o}"${o === v ? ' selected' : ''}>${esc(t(pre + o))}</option>`).join('')}</select></label>`;
@@ -712,29 +780,9 @@ function submitForm(form) {
   closeDlg(); save(); notify(t('saved'));
 }
 
-function openPassbook(id) {
-  const f = farmerById(id); if (!f) return;
-  const rows = [
-    ...db.milk.filter(m => m.farmer === id).map(m => ({ date: m.date, session: m.session, desc: `${sessName(m.session)} · ${qtyf(m.qty)} L × ${r2(m.rate).toFixed(2)}`, amt: num(m.amount) })),
-    ...db.txns.filter(x => x.farmer === id).map(x => ({ date: x.date, session: 'Z', desc: [t('s_' + x.type), x.note].filter(Boolean).join(' · '), amt: (x.type === 'bonus' ? 1 : -1) * num(x.amount) }))
-  ].sort(byDate);
-  let run = 0; rows.forEach(r => { run = r2(run + r.amt); r.bal = run; });
-  const shown = rows.slice(-80).reverse();
-  openDlg(sheetHead(`${esc(f.name)} <small>· ${esc(f.code)}</small>`) + `
-    <div class="balance"><span class="lbl">${esc(t(run < 0 ? 'farmerOwes' : 'payable'))}</span><b class="num${run < 0 ? ' neg' : ''}">${money(Math.abs(run))}</b>
-      <span class="muted small">${esc([f.phone, f.village, t(f.type || 'cow')].filter(Boolean).join(' · '))}</span></div>
-    <div class="actions top0"><button class="btn btn-sm btn-primary" data-act="addRec" data-kind="txn" data-farmer="${id}">${ic('plus')}${esc(t('addTxn'))}</button>
-      <button class="btn btn-sm" data-act="waStatement" data-id="${id}">${ic('send')}${esc(t('statement'))}</button>
-      ${f.phone ? `<a class="btn btn-sm" href="tel:${esc(String(f.phone).replace(/[^\d+]/g, ''))}">${ic('phone')}${esc(t('call'))}</a>` : ''}
-      <button class="btn btn-sm" data-act="editFarmer" data-id="${id}">${ic('pencil')}${esc(t('edit'))}</button></div>
-    ${shown.length ? `<div class="tablewrap gap"><table><thead><tr><th>${esc(t('date'))}</th><th></th><th class="r">${esc(t('amount'))}</th><th class="r">${esc(t('balance'))}</th></tr></thead>
-      <tbody>${shown.map(r => `<tr><td class="nw">${esc(fday(r.date))}</td><td>${esc(r.desc)}</td><td class="r${r.amt < 0 ? ' neg' : ''}">${money(r.amt).replace('₹', '')}</td><td class="r">${money(r.bal).replace('₹', '')}</td></tr>`).join('')}</tbody></table></div>`
-      : empty('receipt-text', t('noEntries'))}`);
-}
-
 /* ---------- actions ---------- */
 const ACT = {
-  tab: d => { ui.tab = d.v; ui.sub = ''; ui.editMilk = null; render(); window.scrollTo(0, 0); },
+  tab: d => { ui.tab = d.v; ui.sub = ''; ui.farmer = ''; ui.editMilk = null; render(); window.scrollTo(0, 0); },
   sub: d => { ui.sub = d.v; render(); window.scrollTo(0, 0); },
   goSub: d => { ui.tab = 'more'; ui.sub = d.v; render(); window.scrollTo(0, 0); },
   fFilter: d => { ui.fFilter = d.v; render(); },
@@ -806,7 +854,12 @@ const ACT = {
   closeDlg,
   addFarmer: () => openForm('farmer'),
   editFarmer: d => openForm('farmer', farmerById(d.id)),
-  passbook: d => openPassbook(d.id),
+  passbook: d => { ui.tab = 'farmers'; ui.farmer = d.id; ui.fTab = 'milk'; ui.fp = 'thisCycle'; render(); window.scrollTo(0, 0); },
+  farmerBack: () => { ui.farmer = ''; render(); window.scrollTo(0, 0); },
+  fTab: d => { ui.fTab = d.v; render(); },
+  fp: d => { ui.fp = d.v; render(); },
+  viewBillP: d => { ui.billFrom = d.from; ui.billTo = d.to; ACT.viewBill(d); },
+  printFarmer: () => { const f = farmerById(ui.farmer), [a, z] = farmerPeriods(f)[ui.fp]; printHtml(billHtml(billFor(f, a, z), a, z)); },
   addRec: d => openForm(d.kind, d.farmer ? { farmer: d.farmer } : {}),
   editRec: d => openForm(d.kind, db[FORMS[d.kind].store].find(x => x.id === d.id)),
   delRec: async () => {

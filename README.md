@@ -4,7 +4,7 @@ A milk collection register for small dairies and collection centres. It runs in 
 
 - Home dashboard: today's collection, 7-day chart and farmers who have not yet poured
 - Daily milk entry by farmer code, with rate filled in from a cow/buffalo rate chart
-- Farmer passbook with running balance
+- Farmer profile: search by name, ID or mobile; milk entries, quality averages, account, past bills and bank details
 - Bills for 10-day, 15-day or monthly cycles: milk amount minus advances, deductions and payments
 - WhatsApp slips, bills and statements
 - Fat × SNF rate chart filled from a base rate, with any single rate editable
@@ -29,7 +29,7 @@ Upload the whole folder, unchanged, to any static host that serves over HTTPS (N
 
 The live copy at https://akash-mhais.github.io/milk-collection/ is served from the `gh-pages` branch: push every change to both `main` and `gh-pages`.
 
-After changing any file, bump `CACHE` in `sw.js` (for example `milk-collection-v10`) so installed phones pick up the new version.
+After changing any file, bump `CACHE` in `sw.js` (for example `milk-collection-v11`) so installed phones pick up the new version.
 
 ## Where the data lives
 
