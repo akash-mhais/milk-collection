@@ -48,6 +48,7 @@ html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:400 15px/1.45 "Inter",system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans","Noto Sans Devanagari","Noto Sans Gujarati",sans-serif;
   -webkit-font-smoothing:antialiased;-webkit-tap-highlight-color:transparent;
   padding-bottom:calc(var(--nav-h) + 28px + env(safe-area-inset-bottom))}
+body.solo{padding-bottom:calc(28px + env(safe-area-inset-bottom))}
 h1,h2,h3,p,ul,dl,dd{margin:0}
 ul{padding:0;list-style:none}
 button,input,select{font:inherit;color:inherit}
@@ -305,6 +306,11 @@ th.sign,td.sign{min-width:90px}
 .balance b.neg{color:var(--neg)}
 .balance b.mail{font-size:17px;letter-spacing:0;color:var(--ink);word-break:break-all}
 
+img.avatar{object-fit:cover;padding:0;background:var(--sunken)}
+.photo-row{display:flex;align-items:center;gap:10px;margin:6px 0 14px}
+.photo-row .avatar{width:56px;height:56px;font-size:18px}
+.balance b.pinv{font-size:28px;letter-spacing:.18em;color:var(--ink)}
+#fLang{width:auto;min-height:38px;margin:0;padding:0 32px 0 10px;font-size:13.5px}
 .prof-h{display:flex;align-items:center;gap:12px;margin-bottom:14px}
 .prof-h h2{font-size:19px;font-weight:700;letter-spacing:-.02em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .prof-h small{display:block;font-size:13px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -390,6 +396,8 @@ dialog::backdrop{background:rgba(8,12,24,.5)}
   #nav button.on{background:var(--accent-soft);color:var(--accent)}
   #top{height:76px;padding:0 32px;background:var(--bg);backdrop-filter:none}
   #top .logo{display:none}
+  .solo #top .logo{display:grid}
+  body.solo{padding:0 0 40px}
   #top h1{font-size:24px}
   #sub{font-size:13.5px}
   #view{padding:0 32px}

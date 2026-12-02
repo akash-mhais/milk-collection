@@ -4,7 +4,7 @@
    record by record against what this phone last saw, then uploads only what changed here.
    Uses globals from app.js: db, ui, $, t, ic, locale, persist, render, normalize. */
 const Sync = (() => {
-  const AUTH_KEY = 'milkCollection.v2.auth', BASE_KEY = 'milkCollection.v2.base', LAST_UID_KEY = 'milkCollection.v2.lastUid';
+  const AUTH_KEY = 'milkCollection.v2.auth', BASE_KEY = 'milkCollection.v2.base', LAST_UID_KEY = 'milkCollection.v2.lastUid', PORTAL_KEY = 'milkCollection.v2.portal';
   const cfg = typeof SYNC_CONFIG === 'object' && SYNC_CONFIG ? SYNC_CONFIG : {};
   const CORE = ['farmers', 'txns', 'expenses', 'sales'];
   const LOCAL_SETTINGS = ['theme', 'lastBackup'];   // stay on this phone only
@@ -129,6 +129,32 @@ const Sync = (() => {
     return 'authFail';
   }
 
+  /* ---------- farmer pages ---------- */
+  // Each farmer with a login gets a read-only copy at /portal/<secret link id>/<hash of link id + PIN>.
+  async function sha(s) {
+    const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+    return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+  }
+  const portalUrl = (path, tok) => `${cfg.databaseURL.replace(/\/$/, '')}/portal/${path}.json?${cfg.dbQuery || ''}auth=${encodeURIComponent(tok)}`;
+  async function publishPortals(tok) {
+    const sent = read(PORTAL_KEY) || {}, next = {};
+    const json = { 'Content-Type': 'application/json' };
+    for (const f of db.farmers) {
+      const p = f.portal;
+      if (!p || !/^[a-f0-9]{16,80}$/.test(p.token || '') || !p.pin) continue;
+      const path = `${p.token}/${(await sha(p.token + ':' + p.pin)).slice(0, 40)}`, payload = portalPayload(f), h = hash(payload);
+      const was = sent[f.id];
+      if (!was || was.path !== path || was.h !== h) {
+        await call(portalUrl(path, tok), { method: 'PUT', headers: json, body: JSON.stringify({ ...payload, owner: auth.uid, updated: Date.now() }) });
+        if (was && was.path !== path) await call(portalUrl(was.path, tok), { method: 'DELETE' }).catch(() => {});
+      }
+      next[f.id] = { path, h };
+      write(PORTAL_KEY, { ...sent, ...next });
+    }
+    for (const id in sent) if (!next[id]) await call(portalUrl(sent[id].path, tok), { method: 'DELETE' }).catch(() => {});
+    write(PORTAL_KEY, next);
+  }
+
   /* ---------- the sync itself ---------- */
   async function run(full) {
     if (!configured() || !auth) return;
@@ -229,6 +255,7 @@ const Sync = (() => {
         throw e;
       }
       write(BASE_KEY, nb);
+      await publishPortals(tok).catch(e => console.error(e));
       setAuth({ ...auth, last: Date.now() });
       setState('idle');
     } catch (e) {

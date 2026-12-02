@@ -1,0 +1,17 @@
+{
+  "name": "My Dairy Account",
+  "short_name": "My Dairy",
+  "description": "Your milk entries, payments and bills from your dairy.",
+  "id": "farmer.html",
+  "start_url": "farmer.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f4f5f8",
+  "theme_color": "#101a38",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

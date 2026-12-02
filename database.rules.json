@@ -5,6 +5,14 @@
         ".read": "auth != null && auth.uid === $uid",
         ".write": "auth != null && auth.uid === $uid"
       }
+    },
+    "portal": {
+      "$token": {
+        "$key": {
+          ".read": true,
+          ".write": "auth != null && (!data.exists() || data.child('owner').val() === auth.uid) && (!newData.exists() || newData.child('owner').val() === auth.uid)"
+        }
+      }
     }
   }
 }

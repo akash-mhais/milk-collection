@@ -4,6 +4,7 @@ A milk collection register for small dairies and collection centres. It runs in 
 
 - Home dashboard: today's collection, 7-day chart and farmers who have not yet poured
 - Daily milk entry by farmer code, with rate filled in from a cow/buffalo rate chart
+- Farmer photo, and a separate farmer page where each farmer logs in to see only their own records
 - Farmer profile: search by name, ID or mobile; milk entries, quality averages, account, past bills and bank details
 - Bills for 10-day, 15-day or monthly cycles: milk amount minus advances, deductions and payments
 - WhatsApp slips, bills and statements
@@ -29,7 +30,7 @@ Upload the whole folder, unchanged, to any static host that serves over HTTPS (N
 
 The live copy at https://akash-mhais.github.io/milk-collection/ is served from the `gh-pages` branch: push every change to both `main` and `gh-pages`.
 
-After changing any file, bump `CACHE` in `sw.js` (for example `milk-collection-v11`) so installed phones pick up the new version.
+After changing any file, bump `CACHE` in `sw.js` (for example `milk-collection-v12`) so installed phones pick up the new version.
 
 ## Where the data lives
 
@@ -48,11 +49,17 @@ The app is connected to the Firebase project `milk-register-c689aa` (settings in
 - **Where data is stored:** Firebase Realtime Database (Singapore), under `dairies/<account id>`. The rules in `database.rules.json` let an account read and write only its own data.
 - **How sync behaves:** each phone keeps a full copy and works offline. If two phones change the same record before syncing, the change that syncs last is kept. Signing out or "Delete all data" affects only that phone. Restoring a backup merges with the cloud copy.
 
+Farmer logins:
+
+- In a farmer's profile, Details & login > Create farmer login makes a private link and a 4-digit PIN. The farmer opens `farmer.html` through that link and sees only their own last three months: milk entries, payments, bills and balance, read-only.
+- The owner's phone publishes a copy of that farmer's data to `portal/<link id>/<hash of link id and PIN>` on each sync. Reading it needs both the link and the PIN; nothing under `portal` can be listed.
+- New PIN or Turn off removes the old copy, so the old link and PIN stop working.
+
 Publishing:
 
 ```
 firebase deploy --only hosting      # https://milk-register-c689aa.web.app
-firebase deploy --only database     # security rules
+firebase deploy --only database     # security rules (after any change to database.rules.json)
 git push origin main main:gh-pages  # https://akash-mhais.github.io/milk-collection/
 ```
 
@@ -70,6 +77,7 @@ Testing sign-in and sync without touching real accounts: run `firebase emulators
 | `vendor/` | Firebase sign-in library |
 | `firebase.json`, `database.rules.json` | Firebase hosting, sign-in providers and database rules |
 | `icons.js` | Icon set (generated from Lucide) |
+| `farmer.html`, `farmer.js`, `farmer.webmanifest` | The farmer's own read-only page |
 | `sw.js`, `manifest.json` | Offline support and install metadata |
 
 ## Credits

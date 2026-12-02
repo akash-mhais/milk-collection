@@ -54,8 +54,8 @@ class H(SimpleHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path)
         if u.path == '/sync-config.js': return self.send(200, CONFIG, 'text/javascript')
-        if u.path in ('/', '/index.html'):   # let the page talk to the local emulators
-            html = open(os.path.join(self.directory, 'index.html'), encoding='utf-8').read()
+        if u.path in ('/', '/index.html', '/farmer.html'):   # let the page talk to the local emulators
+            html = open(os.path.join(self.directory, 'farmer.html' if u.path == '/farmer.html' else 'index.html'), encoding='utf-8').read()
             html = html.replace("connect-src 'self'", "connect-src 'self' " + EMU).replace("frame-src ", "frame-src " + EMU + " ")
             return self.send(200, html, 'text/html; charset=utf-8')
         if u.path == '/sw.js': return self.send(404, 'no service worker in tests', 'text/plain')   # it would cache the mock API

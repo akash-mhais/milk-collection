@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline web app. All data lives in this browser (localStorage). */
 
-const APP_VERSION = '3.1.0';
+const APP_VERSION = '3.2.0';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -167,6 +167,50 @@ function billFor(f, from, to) {
   const bonus = sum(pt.filter(x => x.type === 'bonus'), 'amount');
   return { f, pm, pt, opening, litres, milkAmt, ded, paid, bonus, net: r2(opening + milkAmt + bonus - ded - paid) };
 }
+/** Read-only copy of one farmer's last three months, published for the farmer page. */
+function portalPayload(f) {
+  const since = addDays(today(), -92), mine = x => x.farmer === f.id && x.date >= since;
+  const cycles = []; let p = cyclePeriod();
+  for (let i = 0; i < 9; i++) {
+    const b = billFor(f, p[0], p[1]);
+    if (b.pm.length || b.pt.length) cycles.push({ from: p[0], to: p[1], litres: b.litres, milk: b.milkAmt, bonus: b.bonus, ded: b.ded, paid: b.paid, opening: b.opening, net: b.net });
+    p = cyclePeriod(toDate(addDays(p[0], -1)));
+  }
+  return {
+    v: 1, dairy: db.settings.dairyName || '', lang: db.settings.lang, cycle: +db.settings.billDays,
+    farmer: { code: f.code, name: f.name, village: f.village || '', type: f.type || 'cow', photo: f.photo || '' },
+    balance: balance(f.id),
+    milk: db.milk.filter(mine).sort(byDate).map(m => ({ d: m.date, s: m.session, q: num(m.qty), f: m.fat || '', n: m.snf || '', r: num(m.rate), a: num(m.amount) })),
+    txns: db.txns.filter(mine).sort(byDate).map(x => ({ d: x.date, t: x.type, a: num(x.amount), n: x.note || '' })),
+    cycles
+  };
+}
+const randHex = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, '0')).join('');
+const randPin = () => String(1000 + crypto.getRandomValues(new Uint32Array(1))[0] % 9000);
+const portalLink = f => new URL('farmer.html#' + f.portal.token, location.href).href;
+function portalCard(f) {
+  if (!Sync.configured()) return '';
+  const h = `<div class="card-h"><h2>${esc(t('farmerLogin'))}</h2>${f.portal?.token ? `<span class="pill ok">${esc(t('st_active'))}</span>` : ''}</div><p class="note">${esc(t('farmerLoginNote'))}</p>`;
+  if (!Sync.signedIn()) return `<div class="card">${h}<div class="notice info">${ic('cloud')}<span>${esc(t('signInFirst'))}</span><button class="btn btn-sm" data-act="goSub" data-v="sync">${esc(t('signIn'))}</button></div></div>`;
+  if (!f.portal?.token) return `<div class="card">${h}<button class="btn btn-primary" data-act="portalOn" data-id="${f.id}">${ic('user-plus')}${esc(t('createFarmerLogin'))}</button></div>`;
+  return `<div class="card">${h}<div class="balance"><span class="lbl">${esc(t('pin'))}</span><b class="num pinv">${esc(f.portal.pin)}</b></div>
+    <div class="actions top0"><button class="btn btn-sm btn-primary" data-act="portalSend" data-id="${f.id}">${ic('send')}${esc(t('sendLink'))}</button>
+      <button class="btn btn-sm" data-act="portalCopy" data-id="${f.id}">${esc(t('copyLink'))}</button>
+      <button class="btn btn-sm" data-act="portalPin" data-id="${f.id}">${ic('refresh-cw')}${esc(t('newPin'))}</button>
+      <button class="btn btn-sm btn-danger" data-act="portalOff" data-id="${f.id}">${esc(t('turnOff'))}</button></div></div>`;
+}
+async function photoFrom(input) {
+  const file = input.files[0]; input.value = '';
+  const hidden = $('#recForm input[name=photo]');
+  if (!file || !hidden) return;
+  try {
+    const bmp = await createImageBitmap(file), S = 112, c = document.createElement('canvas'), k = Math.min(bmp.width, bmp.height);
+    c.width = c.height = S;
+    c.getContext('2d').drawImage(bmp, (bmp.width - k) / 2, (bmp.height - k) / 2, k, k, 0, 0, S, S);   // centre square, small enough to store
+    hidden.value = c.toDataURL('image/jpeg', 0.72);
+    $('#phPrev').innerHTML = avatar({ photo: hidden.value });
+  } catch (e) { console.error(e); notify(t('errorGeneric'), 'error'); }
+}
 const billsFor = (from, to) => [...db.farmers].sort(codeSort).map(f => billFor(f, from, to))
   .filter(b => b.pm.length || b.pt.length || Math.abs(b.opening) > 0.004);
 function filterFarmers(q) {
@@ -242,7 +286,8 @@ const metric = (label, value) => `<div><span class="lbl">${esc(label)}</span><b 
 
 /* ---------- shared view parts ---------- */
 const initials = n => String(n || '?').trim().split(/\s+/).slice(0, 2).map(w => [...w][0] || '').join('').toUpperCase();
-const avatar = f => `<span class="avatar${f?.type === 'buffalo' ? ' alt' : ''}" aria-hidden="true">${esc(initials(f?.name))}</span>`;
+const avatar = f => /^data:image\//.test(f?.photo || '') ? `<img class="avatar" src="${esc(f.photo)}" alt="">`
+  : `<span class="avatar${f?.type === 'buffalo' ? ' alt' : ''}" aria-hidden="true">${esc(initials(f?.name))}</span>`;
 const addDays = (s, n) => { const d = toDate(s); d.setDate(d.getDate() + n); return ymd(d); };
 const back = () => `<button class="back" data-act="sub" data-v="">${ic('arrow-left')}${esc(t('more'))}</button>`;
 const chipBtn = (act, v, label, on) => `<button class="chip${on ? ' on' : ''}" data-act="${act}" data-v="${v}" aria-pressed="${!!on}">${esc(label)}</button>`;
@@ -406,7 +451,7 @@ function farmerProfile(f) {
   const ms = db.milk.filter(inP).sort(byDate).reverse(), ts = db.txns.filter(inP).sort(byDate).reverse();
   const bal = balance(f.id), litres = sum(ms, 'qty'), amt = sum(ms, 'amount');
   const wavg = k => { const r = ms.filter(m => num(m[k]) > 0), w = sum(r, 'qty'); return w ? (r.reduce((a, m) => a + num(m[k]) * num(m.qty), 0) / w).toFixed(k === 'rate' ? 2 : 1) : '–'; };
-  const tabs = [['milk', 'milkEntries'], ['account', 'accountTab'], ['bills', 'bills'], ['details', 'details']];
+  const tabs = [['milk', 'milkEntries'], ['account', 'accountTab'], ['bills', 'bills'], ['details', 'detailsLogin']];
   let body = '';
   if (ui.fTab === 'milk') {
     body = `<div class="card flush"><div class="card-h"><h2>${esc(t('milkEntries'))}</h2><span class="num">${ms.length}</span></div>
@@ -432,7 +477,7 @@ function farmerProfile(f) {
     const row = (k, v) => `<dt>${esc(t(k))}</dt><dd>${esc(v || '–')}</dd>`;
     body = `<div class="card"><dl class="kv wrap">${row('code', f.code)}${row('name', f.name)}${row('phone', f.phone)}${row('village', f.village)}${row('milkType', t(f.type || 'cow'))}
       ${row('status', t('st_' + (f.status || 'active')))}${row('joined', f.joined ? fdate(f.joined) : '')}${row('upiId', f.upi)}${row('bankName', f.bankName)}${row('bankAcc', f.bankAcc)}${row('ifsc', f.ifsc)}${row('note', f.note)}</dl>
-      <div class="actions"><button class="btn btn-primary" data-act="editFarmer" data-id="${f.id}">${ic('pencil')}${esc(t('edit'))}</button></div></div>`;
+      <div class="actions"><button class="btn btn-primary" data-act="editFarmer" data-id="${f.id}">${ic('pencil')}${esc(t('edit'))}</button></div></div>${portalCard(f)}`;
   }
   const tel = String(f.phone || '').replace(/[^\d+]/g, '');
   return `<div class="narrow"><button class="back" data-act="farmerBack">${ic('arrow-left')}${esc(t('farmers'))}</button>
@@ -734,7 +779,7 @@ function billHtml(b, from, to) {
 /* ---------- record forms (farmer, txn, expense, sale) ---------- */
 // field: [key, input type, label key, select options, option label prefix]
 const FORMS = {
-  farmer: { store: 'farmers', title: 'addFarmer', fields: [['code', 'text', 'code'], ['name', 'text', 'name'], ['phone', 'tel', 'phone'], ['village', 'text', 'village'], ['type', 'select', 'milkType', ['cow', 'buffalo'], ''], ['status', 'select', 'status', ['active', 'inactive'], 'st_'], ['joined', 'date', 'joined'], ['upi', 'text', 'upiId'], ['bankName', 'text', 'bankName'], ['bankAcc', 'text', 'bankAcc'], ['ifsc', 'text', 'ifsc'], ['note', 'text', 'note']] },
+  farmer: { store: 'farmers', title: 'addFarmer', fields: [['photo', 'photo', 'photo'], ['code', 'text', 'code'], ['name', 'text', 'name'], ['phone', 'tel', 'phone'], ['village', 'text', 'village'], ['type', 'select', 'milkType', ['cow', 'buffalo'], ''], ['status', 'select', 'status', ['active', 'inactive'], 'st_'], ['joined', 'date', 'joined'], ['upi', 'text', 'upiId'], ['bankName', 'text', 'bankName'], ['bankAcc', 'text', 'bankAcc'], ['ifsc', 'text', 'ifsc'], ['note', 'text', 'note']] },
   txn: { store: 'txns', title: 'addTxn', fields: [['date', 'date', 'date'], ['farmer', 'farmer', 'farmer'], ['type', 'select', 'type', ['advance', 'deduction', 'payment', 'bonus'], ''], ['amount', 'number', 'amount'], ['note', 'text', 'note']] },
   expense: { store: 'expenses', title: 'addExpense', fields: [['date', 'date', 'date'], ['category', 'select', 'category', EXP_CATS, 'cat_'], ['amount', 'number', 'amount'], ['note', 'text', 'note']] },
   product: { store: 'txns', title: 'addProduct', fields: [['date', 'date', 'date'], ['farmer', 'farmer', 'farmer'], ['item', 'text', 'item'], ['qty', 'number', 'qty'], ['rate', 'number', 'rate']] },
@@ -747,6 +792,9 @@ function openForm(kind, rec = {}) {
   const d = { date: today(), ...(kind === 'product' ? { item: t('cattleFeed') } : {}), ...(kind === 'farmer' && !rec.id ? { code: nextCode(), type: 'cow', status: 'active', joined: today() } : {}), ...rec };
   const field = ([k, ty, lab, opts, pre]) => {
     const v = d[k] ?? '';
+    if (ty === 'photo') return `<div class="lab"><span>${esc(t(lab))}</span><div class="photo-row"><span id="phPrev">${avatar({ name: d.name, photo: v, type: d.type })}</span>
+      <input type="hidden" name="photo" value="${esc(v)}"><button type="button" class="btn btn-sm" data-act="photoPick">${ic('upload')}${esc(t('addPhoto'))}</button>
+      <button type="button" class="btn btn-sm btn-danger" data-act="photoClear" aria-label="${esc(t('removePhoto'))}">${ic('trash-2')}</button></div></div>`;
     if (ty === 'select') return `<label>${esc(t(lab))}<select name="${k}">${opts.map(o => `<option value="${o}"${o === v ? ' selected' : ''}>${esc(t(pre + o))}</option>`).join('')}</select></label>`;
     if (ty === 'farmer') return `<label>${esc(t(lab))}<select name="${k}">${farmerOptions(v)}</select></label>`;
     const extra = ty === 'number' ? ' inputmode="decimal" step="0.01" min="0" placeholder="0.00"' : ty === 'tel' ? ' inputmode="tel" maxlength="15" autocomplete="off"' : ty === 'date' ? ` max="${today()}"` : ' maxlength="80" autocomplete="off"';
@@ -855,6 +903,16 @@ const ACT = {
   addFarmer: () => openForm('farmer'),
   editFarmer: d => openForm('farmer', farmerById(d.id)),
   passbook: d => { ui.tab = 'farmers'; ui.farmer = d.id; ui.fTab = 'milk'; ui.fp = 'thisCycle'; render(); window.scrollTo(0, 0); },
+  photoPick: () => $('#photoFile').click(),
+  photoClear: () => { const h = $('#recForm input[name=photo]'); if (h) { h.value = ''; $('#phPrev').innerHTML = avatar({ name: $('#recForm').elements.name.value }); } },
+  portalOn: d => { farmerById(d.id).portal = { token: randHex(16), pin: randPin() }; save(); Sync.run(false); },
+  portalPin: d => { farmerById(d.id).portal.pin = randPin(); save(); Sync.run(false); },
+  portalOff: async d => {
+    if (!await ask({ title: t('turnOff'), text: t('turnOffText'), ok: t('turnOff'), danger: true })) return;
+    delete farmerById(d.id).portal; save(); Sync.run(false);
+  },
+  portalSend: d => { const f = farmerById(d.id); whatsapp(f.phone, [head(), t('farmerMsg'), portalLink(f), `${t('pin')}: ${f.portal.pin}`].filter(Boolean).join('\n')); },
+  portalCopy: async d => { await navigator.clipboard.writeText(portalLink(farmerById(d.id))); notify(t('linkCopied')); },
   farmerBack: () => { ui.farmer = ''; render(); window.scrollTo(0, 0); },
   fTab: d => { ui.fTab = d.v; render(); },
   fp: d => { ui.fp = d.v; render(); },
@@ -1014,6 +1072,7 @@ document.addEventListener('change', e => {
   else if (id === 'rFrom' || id === 'rTo') { if (v) { ui[id === 'rFrom' ? 'repFrom' : 'repTo'] = v; render(); } }
   else if (e.target.matches('[data-rate]')) rateExamples();
   else if (id === 'restoreFile') restoreFrom(e.target);
+  else if (id === 'photoFile') photoFrom(e.target);
 });
 // On the entry form, Enter moves to the next field and saves from the rate field.
 document.addEventListener('keydown', e => {
