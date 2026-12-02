@@ -1,5 +1,5 @@
 // Offline support. Bump CACHE whenever any file below changes, so phones pick up the new version.
-const CACHE = 'milk-collection-v11';
+const CACHE = 'milk-collection-v12';
 const FILES = [
   './', 'index.html', 'farmer.html', 'farmer.js', 'farmer.webmanifest', 'styles.css', 'icons.js', 'i18n.js', 'vendor/firebase-app-compat.js', 'vendor/firebase-auth-compat.js', 'sync-config.js', 'sync.js', 'app.js', 'manifest.json',
   'fonts/inter-latin-wght-normal.woff2', 'fonts/inter-latin-ext-wght-normal.woff2',
@@ -18,18 +18,20 @@ self.addEventListener('activate', e => {
   );
 });
 
-// Serve from cache straight away, and refresh the cached copy in the background.
+// Online: always take the newest file from the network and keep a copy. Offline or slow: use the saved copy.
 self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
   e.respondWith(
     caches.open(CACHE).then(async cache => {
       const hit = await cache.match(req, { ignoreSearch: true });
-      const fresh = fetch(req).then(res => {
+      const fresh = fetch(req, { cache: 'no-cache' }).then(res => {
         if (res.ok) cache.put(req, res.clone());
         return res;
-      }).catch(() => hit);
-      return hit || fresh;
+      });
+      if (!hit) return fresh;
+      const slow = new Promise(resolve => setTimeout(() => resolve(hit), 3500));
+      return Promise.race([fresh.catch(() => hit), slow]);
     })
   );
 });

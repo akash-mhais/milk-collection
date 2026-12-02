@@ -138,16 +138,28 @@
     document.title = data ? `${data.farmer.name} · ${data.dairy || t('app')}` : t('farmerLogin');
     $('#fLang').innerHTML = Object.keys(I18N).map(k => `<option value="${k}"${lang() === k ? ' selected' : ''}>${esc(I18N[k]._name)}</option>`).join('');
     let html;
-    if (!st.token) html = `<div class="card">${empty('info', t('noLink'))}</div>`;
+    if (!st.token) html = `<div class="card auth"><div class="empty"><span class="bubble">${ic('users')}</span><span>${esc(t('noLink'))}</span></div>
+        <form id="linkForm" novalidate><label class="field">${esc(t('pasteLink'))}<input id="link" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="https://…/farmer.html#…"></label>
+        ${ui.err ? `<div class="notice">${ic('triangle-alert')}<span>${esc(t(ui.err))}</span></div>` : ''}
+        <button class="btn btn-primary btn-lg">${esc(t('continue'))}</button></form></div>`;
     else if (!data) html = `<div class="card auth"><div class="empty"><span class="bubble">${ic('users')}</span><span>${esc(t('enterPin'))}</span></div>
         <form id="pinForm" novalidate><label class="field">${esc(t('pin'))}<input id="pin" class="big" type="password" inputmode="numeric" autocomplete="off" maxlength="8"></label>
         ${ui.err ? `<div class="notice">${ic('triangle-alert')}<span>${esc(t(ui.err))}</span></div>` : ''}
-        <button class="btn btn-primary btn-lg"${ui.busy ? ' disabled' : ''}>${esc(t(ui.busy ? 'syncing' : 'open'))}</button></form></div>`;
+        <button class="btn btn-primary btn-lg"${ui.busy ? ' disabled' : ''}>${esc(t(ui.busy ? 'syncing' : 'open'))}</button>
+        <div class="actions fill"><button type="button" class="btn" data-act="forget">${esc(t('otherLink'))}</button></div></form></div>`;
     else html = view();
     $('#view').innerHTML = `<div class="narrow">${html}</div>`;
   }
 
-  document.addEventListener('submit', e => { e.preventDefault(); const p = $('#pin')?.value.trim(); if (p) load(p); });
+  document.addEventListener('submit', e => {
+    e.preventDefault();
+    if (e.target.id === 'linkForm') {
+      const mm = $('#link').value.trim().match(/([A-Fa-f0-9]{16,80})\s*$/);
+      if (mm) { st = { token: mm[1].toLowerCase(), lang: st.lang }; ui.err = ''; keep(); } else ui.err = 'badLink';
+      return render();
+    }
+    const p = $('#pin')?.value.trim(); if (p) load(p);
+  });
   document.addEventListener('change', e => { if (e.target.id === 'fLang') { st.lang = e.target.value; keep(); render(); } });
   document.addEventListener('click', e => {
     const el = e.target.closest('[data-act]'); if (!el) return;
@@ -156,6 +168,7 @@
     else if (a === 'tab') { ui.tab = v; render(); }
     else if (a === 'refresh') load(st.pin);
     else if (a === 'logout') { st.pin = ''; st.cache = null; data = null; keep(); render(); }
+    else if (a === 'forget') { st = { lang: st.lang }; data = null; ui.err = ''; keep(); render(); }
     else if (a === 'bill') {
       const html = billHtml(data.cycles[+v]);
       $('#dlgBody').innerHTML = `<div class="sheet-h"><h2>${esc(t('bill'))}</h2><button class="btn btn-icon" data-act="close" aria-label="${esc(t('close'))}">${ic('x')}</button></div>${html}
