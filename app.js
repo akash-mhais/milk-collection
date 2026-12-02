@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '4.2.0';
+const APP_VERSION = '4.3.0';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -367,7 +367,7 @@ const initials = n => String(n || '?').trim().split(/\s+/).slice(0, 2).map(w => 
 const avatar = f => /^data:image\//.test(f?.photo || '') ? `<img class="avatar" src="${esc(f.photo)}" alt="">`
   : `<span class="avatar${f?.type === 'buffalo' ? ' alt' : ''}" aria-hidden="true">${esc(initials(f?.name))}</span>`;
 const addDays = (s, n) => { const d = toDate(s); d.setDate(d.getDate() + n); return ymd(d); };
-const back = () => `<button class="back" data-act="sub" data-v="">${ic('arrow-left')}${esc(t('more'))}</button>`;
+const back = () => `<button class="back more-back" data-act="sub" data-v="">${ic('arrow-left')}${esc(t('more'))}</button>`;
 const chipBtn = (act, v, label, on) => `<button class="chip${on ? ' on' : ''}" data-act="${act}" data-v="${v}" aria-pressed="${!!on}">${esc(label)}</button>`;
 
 /** Stacked morning/evening bars for each day from `from` to `to` (at most 31 days). */
@@ -431,6 +431,10 @@ VIEWS.home = () => {
       <div class="hero-split">${part('M')}${part('E')}</div>
       <button class="btn btn-hero" data-act="tab" data-v="entry">${ic('plus')}${esc(t('newEntry'))}</button>
     </section>
+    ${isStaff() ? '' : `<div class="tiles quick"><button class="tile" data-act="page" data-v="plant"><span class="stat-ic">${ic('truck')}</span><span>${esc(t('plantAcct'))}</span></button>
+      <button class="tile" data-act="addRec" data-kind="product"><span class="stat-ic">${ic('package')}</span><span>${esc(t('addProduct'))}</span></button>
+      <button class="tile" data-act="addRec" data-kind="txn"><span class="stat-ic">${ic('hand-coins')}</span><span>${esc(t('addTxn'))}</span></button>
+      <button class="tile" data-act="page" data-v="rates"><span class="stat-ic">${ic('sliders-horizontal')}</span><span>${esc(t('rateChart'))}</span></button></div>`}
     <div class="stats">
       ${stat('users', t('poured'), `${new Set(tl.map(m => m.farmer)).size}<small> / ${db.farmers.length}</small>`, 'tab', 'farmers')}
       ${stat('droplet', t('avgFat'), avgFat, 'goSub', 'report')}
@@ -631,14 +635,24 @@ function billPresets() {
 }
 
 const SUBS = {};
-const MENU = [['sync', 'cloud', 'syncDesc'], ['accounts', 'wallet', 'acctDesc'], ['report', 'chart-column', 'reportDesc'], ['bonus', 'hand-coins', 'bonusDesc'], ['rates', 'sliders-horizontal', 'ratesDesc'], ['backup', 'database-backup', 'backupDesc'], ['history', 'history', 'historyDesc'], ['settings', 'settings', 'settingsDesc']];
+// Every page outside the main tabs: [id, icon, title key, group, account tab]. Shown in the sidebar on wide screens
+// and as one-tap tiles on the More page on phones.
+const PAGES = [
+  ['plant', 'truck', 'plantAcct', 'gDairy', 'sale'], ['faccount', 'hand-coins', 'farmerAcct', 'gDairy', 'txn'], ['feedpage', 'package', 'feedStock', 'gDairy', 'stock'], ['expensepage', 'wallet', 'expenses', 'gDairy', 'expense'],
+  ['report', 'chart-column', 'report', 'gReports'], ['bonus', 'banknote', 'bonus', 'gReports'], ['rates', 'sliders-horizontal', 'rateChart', 'gReports'],
+  ['sync', 'cloud', 'sync', 'gApp'], ['backup', 'database-backup', 'backup', 'gApp'], ['history', 'history', 'history', 'gApp'], ['settings', 'settings', 'settings', 'gApp']
+];
+const ACCT_GROUP = { sale: 'plant', ptx: 'plant', txn: 'faccount', stock: 'feedpage', expense: 'expensepage' };
+/** Which page of PAGES is open (the four account pages all use the "accounts" screen). */
+const pageId = () => ui.tab !== 'more' ? '' : ui.sub === 'accounts' ? ACCT_GROUP[ui.acct] : ui.sub;
+const pageTitle = () => { const p = PAGES.find(x => x[0] === pageId()); return p ? t(p[2]) : ''; };
+const pageBtn = ([id, icon, title, , acct], cls) => `<button class="${cls}${pageId() === id ? ' on' : ''}" data-act="page" data-v="${id}"${pageId() === id ? ' aria-current="page"' : ''}>${cls === 'tile' ? `<span class="stat-ic">${ic(icon)}</span>` : ic(icon)}<span>${esc(t(title))}</span></button>`;
 const SUB_TITLE = { sync: 'sync', accounts: 'accounts', report: 'report', bonus: 'bonus', rates: 'rateChart', backup: 'backup', history: 'history', settings: 'settings' };
 
 VIEWS.more = () => {
   if (SUBS[ui.sub]) return `<div class="narrow">${back()}${SUBS[ui.sub]()}</div>`;
-  return `<div class="narrow">${backupNotice()}<div class="card flush"><ul class="list menu">${MENU.map(([k, icon, desc]) => `
-    <li class="tap" data-act="sub" data-v="${k}"><span class="stat-ic">${ic(icon)}</span>
-      <div class="grow"><b>${esc(t(SUB_TITLE[k]))}</b><small>${esc(t(desc))}</small></div>${ic('chevron-right', 'chev')}</li>`).join('')}</ul></div>
+  const groups = [...new Set(PAGES.map(p => p[3]))];
+  return `<div class="narrow">${backupNotice()}${groups.map(g => `<h3 class="grp">${esc(t(g))}</h3><div class="tiles">${PAGES.filter(p => p[3] === g).map(p => pageBtn(p, 'tile')).join('')}</div>`).join('')}
     <p class="foot">${esc(t('app'))} ${APP_VERSION}</p></div>`;
 };
 
@@ -717,12 +731,15 @@ SUBS.accounts = () => {
     stock: x => [x.item, `${x.qty} × ${money(x.rate)}${x.note ? ' · ' + x.note : ''}`],
     ptx: x => [x.buyer || t('plant'), [t('s_' + x.type), x.note].filter(Boolean).join(' · ')]
   }[ui.acct];
-  return `<div class="chips">${seg.map(([k, l]) => chipBtn('acct', k, t(l), ui.acct === k)).join('')}</div>
+  const mine = seg.filter(([k]) => ACCT_GROUP[k] === ACCT_GROUP[ui.acct]), isPlant = ACCT_GROUP[ui.acct] === 'plant';
+  return `${mine.length > 1 ? `<div class="chips">${mine.map(([k, l]) => chipBtn('acct', k, t(l), ui.acct === k)).join('')}</div>` : ''}
   ${ui.acct === 'sale' || ui.acct === 'ptx' ? plantCards() : ''}
   ${ui.acct === 'stock' && stockNow().length ? `<div class="card"><div class="card-h"><h2>${esc(t('stockInHand'))}</h2></div><dl class="kv">${stockNow().map(([k, q]) => `<dt>${esc(k)}</dt><dd class="${q < 0 ? 'neg' : ''}">${r2(q)}</dd>`).join('')}</dl></div>` : ''}
   <div class="toolbar"><span class="grow muted num small">${rows.length ? money(sum(rows, 'amount')) : ''}</span>
     ${ui.acct === 'txn' ? `<button class="btn" data-act="addRec" data-kind="product">${ic('package')}${esc(t('addProduct'))}</button>` : ''}
-    <button class="btn btn-primary" data-act="addRec" data-kind="${ui.acct}">${ic('plus')}${esc(t(F.title))}</button></div>
+    ${ui.acct === 'stock' ? `<button class="btn" data-act="addRec" data-kind="product">${ic('package')}${esc(t('addProduct'))}</button>` : ''}
+    ${isPlant ? `<button class="btn${ui.acct === 'ptx' ? ' btn-primary' : ''}" data-act="addRec" data-kind="ptx">${ic('bank')}${esc(t('addPlantTxn'))}</button><button class="btn${ui.acct === 'sale' ? ' btn-primary' : ''}" data-act="addRec" data-kind="sale">${ic('truck')}${esc(t('addSale'))}</button>`
+      : `<button class="btn btn-primary" data-act="addRec" data-kind="${ui.acct}">${ic('plus')}${esc(t(F.title))}</button>`}</div>
   <div class="card flush">${rows.length ? `<ul class="list">${rows.map(x => { const [a, b] = line(x); return `
       <li class="tap" data-act="editRec" data-kind="${ui.acct}" data-id="${x.id}">
         <div class="grow"><b>${esc(a)}</b><small>${esc(fday(x.date))}${b ? ' · ' + esc(b) : ''}</small></div>
@@ -1066,6 +1083,7 @@ const ACT = {
   tab: d => { ui.tab = d.v; ui.sub = ''; ui.farmer = ''; ui.editMilk = null; render(); window.scrollTo(0, 0); },
   sub: d => { ui.sub = d.v; render(); window.scrollTo(0, 0); },
   goSub: d => { ui.tab = 'more'; ui.sub = d.v; render(); window.scrollTo(0, 0); },
+  page: d => { const p = PAGES.find(x => x[0] === d.v); if (!p) return; ui.tab = 'more'; ui.farmer = ''; ui.editMilk = null; if (p[4]) { ui.sub = 'accounts'; ui.acct = p[4]; } else ui.sub = d.v; render(); window.scrollTo(0, 0); },
   fFilter: d => { ui.fFilter = d.v; render(); },
   billPreset: d => { [ui.billFrom, ui.billTo] = billPresets()[d.v]; render(); },
   day: d => { const n = addDays(ui.date, +d.v); if (n > today()) return; ui.date = n; ui.editMilk = null; render(); },
@@ -1453,10 +1471,11 @@ function render() {
   $('#themeBtn').innerHTML = ic(dark ? 'sun' : 'moon');
   $('#lockBtn').hidden = !lockCfg().owner; $('#lockBtn').innerHTML = ic('lock');
   Sync.paint(true);
-  $('#title').textContent = ui.tab === 'home' ? name : ui.tab === 'more' && SUB_TITLE[ui.sub] ? t(SUB_TITLE[ui.sub]) : t(ui.tab);
+  $('#title').textContent = ui.tab === 'home' ? name : pageTitle() || t(ui.tab);
   $('#sub').textContent = fdate(today());
   $('#nav').innerHTML = `<div class="brand"><span class="logo">${ic('droplet')}</span><b>${esc(name)}</b></div>` +
-    TABS.filter(([k]) => !isStaff() || STAFF_TABS.includes(k)).map(([k, icon]) => `<button data-act="tab" data-v="${k}" class="t-${k}${ui.tab === k ? ' on' : ''}"${ui.tab === k ? ' aria-current="page"' : ''}>${ic(icon)}<span>${esc(t(k))}</span></button>`).join('');
+    TABS.filter(([k]) => !isStaff() || STAFF_TABS.includes(k)).map(([k, icon]) => `<button data-act="tab" data-v="${k}" class="t-${k}${ui.tab === k && !(k === 'more' && pageId()) ? ' on' : ''}"${ui.tab === k ? ' aria-current="page"' : ''}>${ic(icon)}<span>${esc(t(k))}</span></button>`).join('') +
+    (isStaff() ? '' : [...new Set(PAGES.map(p => p[3]))].map(g => `<div class="side grp">${esc(t(g))}</div>` + PAGES.filter(p => p[3] === g).map(p => pageBtn(p, 'side')).join('')).join(''));
   $('#view').innerHTML = VIEWS[ui.tab]();
   if (ui.tab === 'entry' && $('#eCode')) { updateEntry(); if (!$('#dlg').open && matchMedia('(pointer:fine)').matches) $('#eCode').focus(); }
   if (ui.tab === 'more' && ui.sub === 'rates') rateExamples();

@@ -80,7 +80,7 @@ a{color:inherit;text-decoration:none}
 /* ---------- navigation: bottom bar on phones ---------- */
 #nav{position:fixed;left:0;right:0;bottom:0;z-index:30;display:flex;align-items:stretch;height:calc(var(--nav-h) + env(safe-area-inset-bottom));
   padding:0 6px env(safe-area-inset-bottom);background:var(--surface);border-top:1px solid var(--line)}
-#nav .brand{display:none}
+#nav .brand,#nav .side{display:none}
 #nav button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-width:0;border:0;background:none;
   color:var(--muted);font-size:11px;font-weight:600;padding:0 2px}
 #nav button span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -338,6 +338,18 @@ img.avatar{object-fit:cover;padding:0;background:var(--sunken)}
 .list.hist li{align-items:flex-start}
 .list small.wrap{white-space:normal;word-break:break-word;color:var(--ink2);margin:2px 0}
 
+.grp{margin:16px 4px 8px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:6px}
+.tiles.quick{grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:14px}
+.tile{display:flex;flex-direction:column;align-items:center;gap:8px;min-width:0;min-height:96px;padding:14px 6px 12px;border:1px solid var(--line);border-radius:var(--r-lg);background:var(--surface);
+  box-shadow:var(--shadow);font-size:12.5px;font-weight:600;line-height:1.25;color:var(--ink);text-align:center}
+.tile:active{background:var(--sunken)}
+.tile .stat-ic{margin:0;width:42px;height:42px;border-radius:13px}
+.tile .stat-ic .ic{width:24px;height:24px}
+.tile.on{border-color:var(--accent);color:var(--accent)}
+.tile>span:last-child{max-width:100%;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.tiles.quick .tile{min-height:88px;font-size:11.5px;padding:12px 4px 10px}
+
 /* ---------- muster bill ---------- */
 .bill-head{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;padding-bottom:10px;margin-bottom:10px;border-bottom:2px solid var(--ink)}
 .bill-head h3{font-size:20px}
@@ -408,6 +420,14 @@ dialog::backdrop{background:rgba(8,12,24,.5)}
 @media (min-width:960px){
   body{padding:0 0 40px var(--side-w)}
   #nav{top:0;right:auto;width:var(--side-w);height:auto;flex-direction:column;align-items:stretch;gap:4px;padding:18px 14px;border-top:0;border-right:1px solid var(--line)}
+  #nav{overflow-y:auto}
+  #nav .t-more,.more-back{display:none!important}
+  #nav .side{display:flex}
+  #nav div.side.grp{display:block;flex:none;margin:10px 12px 2px;font-size:11px}
+  #nav button{min-height:40px!important}
+  #nav{gap:2px!important;scrollbar-width:thin}
+  #nav .brand{padding-bottom:14px!important}
+  .tile:hover{background:var(--sunken)}
   #nav .brand{display:flex;align-items:center;gap:11px;padding:4px 8px 22px;font-size:16px;letter-spacing:-.01em}
   #nav .brand b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   #nav button{flex:none;order:0!important;flex-direction:row;justify-content:flex-start;gap:12px;min-height:46px;padding:0 12px;border-radius:12px;font-size:14.5px;color:var(--ink2)}
