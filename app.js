@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '4.1.0';
+const APP_VERSION = '4.1.1';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -1318,7 +1318,7 @@ const ACT = {
   lockNow: () => { if (lockCfg().owner) showLock(); },
   deleteAll: async () => {
     if (!await ask({ title: t('deleteAll'), text: t('deleteAllPrompt'), ok: t('delete'), danger: true, require: 'DELETE' })) return;
-    const { lang, theme } = db.settings; Sync.signOut(); db = blankDb(); Object.assign(db.settings, { lang, theme }); ui.tab = 'home'; ui.sub = ''; save();
+    const { lang, theme } = db.settings; Sync.signOut(); Sync.reset(); db = blankDb();   // forget the sync record too, or signing back in would empty the cloud copy Object.assign(db.settings, { lang, theme }); ui.tab = 'home'; ui.sub = ''; save();
   }
 };
 

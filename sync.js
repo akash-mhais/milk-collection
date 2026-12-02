@@ -74,7 +74,7 @@ const Sync = (() => {
   async function onUser(u) {
     if (!u) {
       user = null;
-      if (auth) { setAuth(null); write(BASE_KEY, null); state = 'idle'; refresh(); }
+      if (auth) { setAuth(null); state = 'idle'; refresh(); }
       return;
     }
     const prev = Store.get(LAST_UID_KEY);
@@ -84,7 +84,7 @@ const Sync = (() => {
     }
     user = u;
     const label = u.email || u.phoneNumber || u.displayName || '';
-    if (!auth || auth.uid !== u.uid) { write(BASE_KEY, null); setAuth({ uid: u.uid, label, last: 0 }); }
+    if (!auth || auth.uid !== u.uid) setAuth({ uid: u.uid, label, last: 0 });
     Store.set(LAST_UID_KEY, u.uid);
     refresh();
     run(false);
@@ -109,7 +109,7 @@ const Sync = (() => {
   async function phoneVerify(code) { if (!otp) throw Object.assign(new Error('no otp'), { code: 'auth/invalid-verification-code' }); await otp.confirm(code); otp = null; }
   function signOut() {
     clearTimeout(timer); user = null; otp = null;
-    setAuth(null); write(BASE_KEY, null); state = 'idle'; paint();
+    setAuth(null); state = 'idle'; paint();
     if (fa) fa.signOut().catch(() => {});
   }
   /** Forget what was synced, so the next sync merges instead of deleting (used after a restore). */
@@ -162,7 +162,11 @@ const Sync = (() => {
     running = true; setState('syncing');
     try {
       const tok = await token();
-      const base = read(BASE_KEY) || {};
+      // What this phone last synced is remembered per account, even across sign-out, so that signing back in
+      // still knows which records were deleted elsewhere. A different account starts from nothing.
+      let base = read(BASE_KEY) || {};
+      if (!base.uid && base.done && Store.get(LAST_UID_KEY) === auth.uid) base.uid = auth.uid;   // saved by a version before 4.1.1
+      if (base.uid !== auth.uid) base = {};
       const bm = base.milk || {};
       if (!base.done) full = true;
 
@@ -186,7 +190,7 @@ const Sync = (() => {
       else { const all = await call(dbUrl('/milk', tok)) || {}; for (const k in all) addMonth(k, all[k]); }
 
       // ----- merge: no awaits from here until the data is applied -----
-      const patch = {}, undo = [], nb = { done: 1, milk: {} };
+      const patch = {}, undo = [], nb = { done: 1, uid: auth.uid, milk: {} };
       let changed = false;
       const push = (path, val, coll, id) => { patch[path] = val; undo.push([coll, id]); };
 
