@@ -8,7 +8,8 @@
   "auth": {
     "providers": {
       "emailPassword": true,
-      "googleSignIn": { "oAuthBrandDisplayName": "Milk Collection", "supportEmail": "akashmhais2004@gmail.com" }
+      "googleSignIn": { "oAuthBrandDisplayName": "Milk Collection", "supportEmail": "akashmhais2004@gmail.com",
+        "authorizedRedirectUris": ["https://milk-register-c689aa.firebaseapp.com/__/auth/handler", "https://milk-register-c689aa.web.app/__/auth/handler"] }
     }
   },
   "emulators": {
