@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline web app. All data lives in this browser (localStorage). */
 
-const APP_VERSION = '3.2.0';
+const APP_VERSION = '3.3.0';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -331,6 +331,7 @@ VIEWS.home = () => {
     return `<div class="narrow"><div class="card welcome">${empty('droplet', t('noFarmers'),
       `<button class="btn btn-primary btn-lg" data-act="addFarmer">${ic('user-plus')}${esc(t('addFarmer'))}</button>
        <button class="btn" data-act="goSub" data-v="rates">${ic('sliders-horizontal')}${esc(t('rateChart'))}</button>
+       <button class="btn" data-act="demoLoad">${ic('users')}${esc(t('demoLoad'))}</button>
        ${Sync.configured() && !Sync.signedIn() ? `<button class="btn" data-act="goSub" data-v="sync">${ic('cloud')}${esc(t('haveAccount'))}</button>` : ''}`)}</div></div>`;
   }
   const tl = db.milk.filter(m => m.date === today());
@@ -671,10 +672,73 @@ function gridHtml(k, rc) {
       <tbody>${g.cells.map((row, i) => `<tr><th>${d1(g.f0 + i)}</th>${row.map((v, j) => `<td data-act="gridCell" data-f="${i}" data-s="${j}"${g.f0 + i === bf && g.s0 + j === bs ? ' class="base"' : ''}>${num(v).toFixed(2)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>`;
 }
 
+/* ---------- demo data: sample farmers and five weeks of entries, all with ids starting "demo-" ---------- */
+const hasDemo = () => db.farmers.some(f => String(f.id).startsWith('demo-'));
+function loadDemo() {
+  let seed = 20261201; const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
+  const between = (a, b, dp = 1) => +(a + rnd() * (b - a)).toFixed(dp);
+  const names = ['Ramesh Patil', 'Sunita Jadhav', 'Mahesh Shinde', 'Anil Pawar', 'Kavita More', 'Dattatray Kulkarni', 'Vijay Bhosale', 'Sanjay Gaikwad',
+    'Lata Deshmukh', 'Prakash Kale', 'Bharat Chavan', 'Meena Salunkhe', 'Ganesh Thorat', 'Shobha Nikam', 'Tukaram Wagh'];
+  const villages = ['Shirur', 'Pabal', 'Kendur', 'Nhavare'];
+  const s = db.settings, td = today();
+  if (!s.dairyName) s.dairyName = 'Demo Dairy';
+  for (const k of ['cow', 'buffalo']) {   // only fill the rate chart if the dairy has not set its own
+    if (calcRate(k, k === 'cow' ? 4 : 6.5, 8.5) > 0) continue;
+    const g = { ...GRID_DEF[k], rate: k === 'cow' ? 33 : 48 };
+    s.rates[k] = { ...s.rates[k], mode: 'grid', gen: g, grid: buildGrid(g) };
+  }
+  const used = new Set(db.farmers.map(f => String(f.code))); let code = 100;
+  const farmers = names.map((name, i) => {
+    while (used.has(String(++code))) { /* next free ID */ }
+    return { id: 'demo-f' + i, code: String(code), name, phone: '', village: villages[i % 4], type: i % 4 === 3 ? 'buffalo' : 'cow', status: i === 14 ? 'inactive' : 'active', joined: addDays(td, -200 + i * 9), note: 'Demo', base: between(4, 11) };
+  });
+  const milk = [];
+  for (let d = 34; d >= 0; d--) {
+    const date = addDays(td, -d);
+    farmers.forEach((f, i) => {
+      if (f.status === 'inactive' && d < 12) return;
+      for (const session of ['M', 'E']) {
+        if (d === 0 && (session === 'E' || i % 5 > 2)) continue;          // today: evening not started, some farmers still to come
+        if (rnd() < (session === 'M' ? 0.06 : 0.16)) continue;
+        const buf = f.type === 'buffalo', qty = Math.max(1, between(f.base * (session === 'M' ? 1 : 0.8) - 1, f.base * (session === 'M' ? 1 : 0.8) + 1));
+        const fat = buf ? between(5.8, 7.2) : between(3.6, 4.6), snf = buf ? between(8.8, 9.4) : between(8.2, 8.8);
+        const rate = calcRate(f.type, fat, snf) || (buf ? 48 : 33);
+        milk.push({ id: `demo-m${d}${session}${i}`, date, session, farmer: f.id, qty, fat: String(fat), snf: String(snf), rate, amount: r2(qty * rate) });
+      }
+    });
+  }
+  for (const f of farmers) delete f.base;
+  db.farmers.push(...farmers); db.milk.push(...milk);
+  const tx = (i, back, type, amount, note) => db.txns.push({ id: `demo-t${db.txns.length}`, date: addDays(td, -back), farmer: 'demo-f' + i, type, amount, note });
+  tx(0, 16, 'advance', 2000, 'Cash'); tx(3, 9, 'advance', 1500, 'Cash'); tx(7, 21, 'advance', 3000, 'Medical');
+  tx(1, 12, 'deduction', 1250, 'Cattle feed · 1 × ₹1,250.00'); tx(5, 5, 'deduction', 2500, 'Cattle feed · 2 × ₹1,250.00'); tx(9, 3, 'deduction', 450, 'Mineral mix · 1 × ₹450.00');
+  tx(2, 1, 'bonus', 300, 'Festival'); tx(6, 1, 'bonus', 300, 'Festival');
+  // Pay off the two bill cycles before the previous one, oldest first, for most farmers. The previous and current cycles stay due.
+  const prev = cyclePeriod(toDate(addDays(cyclePeriod()[0], -1))), older = cyclePeriod(toDate(addDays(prev[0], -1))), oldest = cyclePeriod(toDate(addDays(older[0], -1)));
+  [oldest, older].forEach((p, c) => farmers.forEach((f, i) => {
+    if (i % 6 === 5) return;
+    const b = billFor(f, p[0], p[1]);
+    if (b.net > 0) db.txns.push({ id: `demo-p${c}-${i}`, date: addDays(p[1], 1), farmer: f.id, type: 'payment', amount: b.net, note: '' });
+  }));
+  [['transport', 3200, 'Tempo hire', 4], ['electricity', 1850, 'Chiller bill', 11], ['labour', 6000, 'Helper salary', 2], ['equipment', 2400, 'Cans', 19], ['other', 380, 'Stationery', 7], ['transport', 3100, 'Tempo hire', 18]]
+    .forEach(([category, amount, note, back], i) => db.expenses.push({ id: 'demo-e' + i, date: addDays(td, -back), category, amount, note }));
+  for (let d = 34; d >= 1; d--) {
+    const date = addDays(td, -d), qty = r2(sum(milk.filter(m => m.date === date), 'qty') * 0.97), rate = 44;
+    db.sales.push({ id: 'demo-s' + d, date, buyer: 'Katraj Dairy', qty, rate, amount: r2(qty * rate), note: '' });
+  }
+}
+function removeDemo() {
+  const keep = x => !String(x.id).startsWith('demo-');
+  for (const k of ['farmers', 'milk', 'txns', 'expenses', 'sales']) db[k] = db[k].filter(keep);
+  if (db.settings.dairyName === 'Demo Dairy') db.settings.dairyName = '';
+}
+const demoCard = () => `<div class="card"><div class="card-h"><h2>${esc(t('demoTitle'))}</h2></div><p class="note">${esc(t('demoNote'))}</p>
+    ${hasDemo() ? `<button class="btn btn-danger" data-act="demoRemove">${ic('trash-2')}${esc(t('demoRemove'))}</button>` : `<button class="btn" data-act="demoLoad">${ic('users')}${esc(t('demoLoad'))}</button>`}</div>`;
+
 SUBS.backup = () => `<div class="card">
     <p class="note">${esc(t('dataNote'))}</p>
     <p class="note">${esc(t('lastBackup'))}: <b class="ink">${db.settings.lastBackup ? esc(fdate(db.settings.lastBackup.slice(0, 10))) : esc(t('never'))}</b></p>
-    <div class="actions"><button class="btn btn-primary" data-act="backup">${ic('download')}${esc(t('downloadBackup'))}</button><button class="btn" data-act="restore">${ic('upload')}${esc(t('restoreBackup'))}</button></div></div>`;
+    <div class="actions"><button class="btn btn-primary" data-act="backup">${ic('download')}${esc(t('downloadBackup'))}</button><button class="btn" data-act="restore">${ic('upload')}${esc(t('restoreBackup'))}</button></div></div>${demoCard()}`;
 
 SUBS.settings = () => { const s = db.settings; return `<div class="card">
     <label class="field">${esc(t('dairyName'))}<input id="sName" value="${esc(s.dairyName)}" maxlength="60" autocomplete="organization"></label>
@@ -1027,6 +1091,15 @@ const ACT = {
     const w = $('#gridWrap'), pos = [w?.scrollLeft || 0, w?.scrollTop || 0, window.scrollY];
     closeDlg(); save();
     const w2 = $('#gridWrap'); if (w2) { w2.scrollLeft = pos[0]; w2.scrollTop = pos[1]; } window.scrollTo(0, pos[2]);
+  },
+  demoLoad: async () => {
+    if (hasDemo()) return;
+    if (!await ask({ title: t('demoLoad'), text: t('demoNote'), ok: t('demoLoad') })) return;
+    loadDemo(); ui.billFrom = ''; ui.tab = 'home'; ui.sub = ''; save(); notify(t('demoLoaded')); window.scrollTo(0, 0);
+  },
+  demoRemove: async () => {
+    if (!await ask({ title: t('demoRemove'), text: t('demoRemoveText'), ok: t('demoRemove'), danger: true })) return;
+    removeDemo(); ui.farmer = ''; save(); notify(t('demoRemoved'));
   },
   deleteAll: async () => {
     if (!await ask({ title: t('deleteAll'), text: t('deleteAllPrompt'), ok: t('delete'), danger: true, require: 'DELETE' })) return;
