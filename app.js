@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '4.1.1';
+const APP_VERSION = '4.2.0';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -25,7 +25,7 @@ const blankRates = () => ({ mode: 'fixed', fixed: '', fatRate: '', snfRate: '', 
 const blankDb = () => ({
   v: 2,
   settings: { dairyName: '', lang: 'en', theme: 'auto', slipVia: 'wa', quality: 'snf', billDays: 10, lastBackup: '', rates: { cow: blankRates(), buffalo: blankRates() } },
-  farmers: [], milk: [], txns: [], expenses: [], sales: [], loans: [], stock: [], log: []
+  farmers: [], milk: [], txns: [], expenses: [], sales: [], ptx: [], loans: [], stock: [], log: []
 });
 
 function normalize(obj) {
@@ -37,7 +37,7 @@ function normalize(obj) {
   };
   if (!I18N[out.settings.lang]) out.settings.lang = 'en';
   if (!['auto', 'light', 'dark'].includes(out.settings.theme)) out.settings.theme = 'auto';
-  for (const k of ['farmers', 'milk', 'txns', 'expenses', 'sales', 'loans', 'stock', 'log']) if (!Array.isArray(out[k])) out[k] = [];
+  for (const k of ['farmers', 'milk', 'txns', 'expenses', 'sales', 'ptx', 'loans', 'stock', 'log']) if (!Array.isArray(out[k])) out[k] = [];
   return out;
 }
 
@@ -47,9 +47,10 @@ let recovered = false;
 function loadDb() {
   const read = k => { try { const raw = Store.get(k); return raw ? normalize(JSON.parse(raw)) : null; } catch (e) { console.error(e); return null; } };
   const main = read(KEY);
-  if (main) { db = main; promoteRates(); return; }
+  if (main) { db = main; promoteRates(); if (migrateAdvances()) persist(); return; }
   const snap = read(SNAP_KEY);           // main copy missing or unreadable: fall back to the daily snapshot
   if (snap) { db = snap; recovered = true; }
+  migrateAdvances();                     // a new, empty register simply gets marked as using the current model
 }
 
 function persist() {
@@ -96,7 +97,25 @@ function tableRate(text, fat) {
   return r;
 }
 /** Transactions reduce what the dairy owes, except a bonus, which adds to it. */
-const tsum = arr => r2(arr.reduce((a, x) => a + (x.type === 'bonus' ? -1 : 1) * num(x.amount), 0));
+/* Farmer account entries and what they do to the amount payable:
+   payment, deduction, feed, advcut (advance recovered from a bill) reduce it; bonus adds to it;
+   advance (cash given) does not touch it. An advance is tracked on its own and recovered by advcut entries, bill by bill. */
+const tsum = arr => r2(arr.reduce((a, x) => a + (x.type === 'bonus' ? -1 : x.type === 'advance' ? 0 : 1) * num(x.amount), 0));
+/** Advance a farmer still has to return (optionally as it stood at the end of a date). */
+const advLeft = (fid, upto) => { const ok = t => x => x.farmer === fid && x.type === t && (!upto || x.date <= upto); return r2(sum(db.txns.filter(ok('advance')), 'amount') - sum(db.txns.filter(ok('advcut')), 'amount')); };
+/** One-time change from the old model, where an advance was taken off the balance at once. Balances stay the same. */
+function migrateAdvances() {
+  if (db.settings.advModel >= 2) return false;
+  const add = [], has = id => db.txns.some(y => y.id === id);
+  for (const x of db.txns) {
+    if (x.loan) x.type = 'advcut';
+    else if (x.type === 'deduction' && x.item) x.type = 'feed';
+    else if (x.type === 'advance' && !has('cut-old-' + x.id)) add.push({ id: 'cut-old-' + x.id, date: x.date, farmer: x.farmer, type: 'advcut', amount: x.amount, note: '' });
+  }
+  for (const l of db.loans) if (!has('adv-' + l.id)) add.push({ id: 'adv-' + l.id, date: l.date, farmer: l.farmer, type: 'advance', amount: l.amount, note: l.note || '' });
+  db.txns.push(...add); db.loans = []; db.settings.advModel = 2;
+  return true;
+}
 /* Fat x SNF rate chart: rc.grid = { f0, s0, cells } with fat and SNF counted in tenths (3.5 -> 35). */
 const GRID_DEF = {
   cow: { f0: 2.5, f1: 6, s0: 7.5, s1: 9.5, bf: 3.5, bs: 8.5, rate: '', fUp: 0.3, fDn: 0.5, sUp: 0.3, sDn: 0.5 },
@@ -166,10 +185,9 @@ function billFor(f, from, to) {
   const pm = db.milk.filter(inP).sort(byDate), pt = db.txns.filter(inP).sort(byDate);
   const opening = balance(f.id, from);
   const litres = sum(pm, 'qty'), milkAmt = sum(pm, 'amount');
-  const ded = sum(pt.filter(x => x.type !== 'payment' && x.type !== 'bonus'), 'amount');
-  const paid = sum(pt.filter(x => x.type === 'payment'), 'amount');
-  const bonus = sum(pt.filter(x => x.type === 'bonus'), 'amount');
-  return { f, pm, pt, opening, litres, milkAmt, ded, paid, bonus, net: r2(opening + milkAmt + bonus - ded - paid) };
+  const of = k => sum(pt.filter(x => x.type === k), 'amount');
+  const ded = of('deduction'), feed = of('feed'), cut = of('advcut'), adv = of('advance'), paid = of('payment'), bonus = of('bonus');
+  return { f, pm, pt, opening, litres, milkAmt, ded, feed, cut, adv, paid, bonus, advLeft: advLeft(f.id, to), net: r2(opening + milkAmt + bonus - ded - feed - cut - paid) };
 }
 /** Read-only copy of one farmer's last three months, published for the farmer page. */
 function portalPayload(f) {
@@ -177,13 +195,13 @@ function portalPayload(f) {
   const cycles = []; let p = cyclePeriod();
   for (let i = 0; i < 9; i++) {
     const b = billFor(f, p[0], p[1]);
-    if (b.pm.length || b.pt.length) cycles.push({ from: p[0], to: p[1], litres: b.litres, milk: b.milkAmt, bonus: b.bonus, ded: b.ded, paid: b.paid, opening: b.opening, net: b.net });
+    if (b.pm.length || b.pt.length) cycles.push({ from: p[0], to: p[1], litres: b.litres, milk: b.milkAmt, bonus: b.bonus, ded: r2(b.ded + b.feed + b.cut), paid: b.paid, opening: b.opening, net: b.net });
     p = cyclePeriod(toDate(addDays(p[0], -1)));
   }
   return {
     v: 1, dairy: db.settings.dairyName || '', lang: db.settings.lang, cycle: +db.settings.billDays,
     farmer: { code: f.code, name: f.name, village: f.village || '', type: f.type || 'cow', photo: f.photo || '' },
-    balance: balance(f.id),
+    balance: balance(f.id), advance: advLeft(f.id),
     milk: db.milk.filter(mine).sort(byDate).map(m => ({ d: m.date, s: m.session, q: num(m.qty), f: m.fat || '', n: m.snf || '', r: num(m.rate), a: num(m.amount) })),
     txns: db.txns.filter(mine).sort(byDate).map(x => ({ d: x.date, t: x.type, a: num(x.amount), n: x.note || '' })),
     cycles
@@ -216,7 +234,7 @@ async function photoFrom(input) {
   } catch (e) { console.error(e); notify(t('errorGeneric'), 'error'); }
 }
 const billsFor = (from, to) => [...db.farmers].sort(codeSort).map(f => billFor(f, from, to))
-  .filter(b => b.pm.length || b.pt.length || Math.abs(b.opening) > 0.004);
+  .filter(b => b.pm.length || b.pt.length || Math.abs(b.opening) > 0.004 || b.advLeft > 0);
 function filterFarmers(q) {
   const toks = String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
   const list = [...db.farmers].sort(codeSort).filter(f => {
@@ -535,12 +553,12 @@ function farmerProfile(f) {
         <div class="amt"><span class="num">${qtyf(m.qty)} L</span><small class="num">${money(m.amount)}</small></div></li>`).join('')}</ul>` : empty('milk', t('noEntries'))}</div>`;
   } else if (ui.fTab === 'account') {
     const tot = k => sum(ts.filter(x => k.includes(x.type)), 'amount');
-    body = `<div class="card metrics three">${metric(t('deductions'), money(tot(['advance', 'deduction'])))}${metric(t('paid'), money(tot(['payment'])))}${metric(t('bonus'), money(tot(['bonus'])))}</div>
+    body = `<div class="card metrics three">${metric(t('advLeft'), money(advLeft(f.id)))}${metric(t('s_feed'), money(tot(['feed'])))}${metric(t('paid'), money(tot(['payment'])))}</div>
       <div class="toolbar"><button class="btn" data-act="addRec" data-kind="product" data-farmer="${f.id}">${ic('truck')}${esc(t('addProduct'))}</button>
         <button class="btn btn-primary" data-act="addRec" data-kind="txn" data-farmer="${f.id}">${ic('plus')}${esc(t('addTxn'))}</button></div>
       <div class="card flush">${ts.length ? `<ul class="list">${ts.map(x => `<li class="tap" data-act="editRec" data-kind="txn" data-id="${x.id}">
         <div class="grow"><b>${esc(t('s_' + x.type))}</b><small>${esc(fday(x.date))}${x.note ? ' · ' + esc(x.note) : ''}</small></div>
-        <div class="amt num${x.type === 'bonus' ? '' : ' neg'}">${x.type === 'bonus' ? '+' : '−'}${money(x.amount)}</div>${ic('chevron-right', 'chev')}</li>`).join('')}</ul>` : empty('hand-coins', t('noEntries'))}</div>`;
+        <div class="amt num${x.type === 'bonus' || x.type === 'advance' ? '' : ' neg'}">${x.type === 'bonus' ? '+' : x.type === 'advance' ? '' : '−'}${money(x.amount)}</div>${ic('chevron-right', 'chev')}</li>`).join('')}</ul>` : empty('hand-coins', t('noEntries'))}</div>`;
   } else if (ui.fTab === 'bills') {
     const rows = []; let p = cyclePeriod();
     for (let i = 0; i < 12; i++) { const b = billFor(f, p[0], p[1]); if (b.pm.length || b.pt.length) rows.push([p, b]); p = cyclePeriod(toDate(addDays(p[0], -1))); }
@@ -558,9 +576,11 @@ function farmerProfile(f) {
     <div class="card"><div class="prof-h">${avatar(f)}<div class="grow"><h2>${esc(f.name)}</h2>
         <small><span class="num">#${esc(f.code)}</span>${esc([t(f.type || 'cow'), f.village, f.phone].filter(Boolean).map(x => ' · ' + x).join(''))}</small></div>
         ${f.status === 'inactive' ? `<span class="pill neg">${esc(t('st_inactive'))}</span>` : ''}</div>
-      <div class="balance"><span class="lbl">${esc(t(bal < 0 ? 'farmerOwes' : 'payable'))}</span><b class="num${bal < 0 ? ' neg' : ''}">${money(Math.abs(bal))}</b></div>
+      <div class="balance"><span class="lbl">${esc(t(bal < 0 ? 'farmerOwes' : 'payable'))}</span><b class="num${bal < 0 ? ' neg' : ''}">${money(Math.abs(bal))}</b>
+        ${advLeft(f.id) > 0 ? `<span class="small">${esc(t('advLeft'))}: <b class="num ink">${money(advLeft(f.id))}</b></span>` : ''}</div>
       <div class="actions top0"><button class="btn btn-sm btn-primary" data-act="pick" data-id="${f.id}">${ic('plus')}${esc(t('newEntry'))}</button>
         <button class="btn btn-sm" data-act="addRec" data-kind="txn" data-farmer="${f.id}">${ic('hand-coins')}${esc(t('addTxn'))}</button>
+        <button class="btn btn-sm" data-act="addRec" data-kind="product" data-farmer="${f.id}">${ic('package')}${esc(t('s_feed'))}</button>
         ${tel ? `<a class="btn btn-sm" href="tel:${esc(tel)}">${ic('phone')}${esc(t('call'))}</a>` : ''}
         <button class="btn btn-sm" data-act="waStatement" data-id="${f.id}">${ic('send')}WhatsApp</button>
         <button class="btn btn-sm" data-act="editFarmer" data-id="${f.id}">${ic('pencil')}${esc(t('edit'))}</button></div></div>
@@ -570,6 +590,17 @@ function farmerProfile(f) {
     <div class="card"><div class="card-h"><h2>${esc(t('last14'))}</h2></div>${chart(addDays(today(), -13), today(), f.id)}</div>
     <div class="seg" role="group">${tabs.map(([k, l]) => `<button data-act="fTab" data-v="${k}" class="${ui.fTab === k ? 'on' : ''}">${esc(t(l))}</button>`).join('')}</div>
     ${body}</div>`;
+}
+
+/** Set how much of a farmer's advance is cut from the bill period on screen. Zero removes the cut. */
+function setCut(fid, amt) {
+  const id = `cut-${fid}-${ui.billFrom}`, cur = db.txns.find(x => x.id === id), max = r2(advLeft(fid) + (cur ? num(cur.amount) : 0));
+  amt = r2(Math.max(0, amt));
+  if (amt > max) { notify(`${t('cutMax')} ${money(max)}`, 'error'); amt = max; }
+  if (!amt) db.txns = db.txns.filter(x => x.id !== id);
+  else if (cur) { cur.amount = amt; cur.date = payDate(); }
+  else db.txns.push({ id, date: payDate(), farmer: fid, type: 'advcut', amount: amt, note: '' });
+  save();
 }
 
 VIEWS.bills = () => {
@@ -583,12 +614,15 @@ VIEWS.bills = () => {
       <label>${esc(t('to'))}<input type="date" id="bTo" value="${ui.billTo}"></label></div>
   </div>
   <div class="card metrics three">${metric(t('litres'), qtyf(sum(bills, 'litres')) + ' L')}${metric(t('milkAmt'), money(sum(bills, 'milkAmt')))}${metric(t('netPayable'), money(bills.reduce((s, b) => s + Math.max(0, b.net), 0)))}</div>
-  ${bills.length ? `<div class="toolbar"><span class="grow muted small">${bills.length} ${esc(t('farmers'))}</span><button class="btn btn-sm btn-primary" data-act="payAll">${ic('banknote')}${esc(t('payAll'))}</button><button class="btn btn-sm" data-act="waAll">${ic('send')}${esc(t('sendAll'))}</button><button class="btn btn-sm" data-act="bankCsv">${ic('bank')}${esc(t('bankFile'))}</button><button class="btn btn-sm" data-act="loanApply">${ic('hand-coins')}${esc(t('loanApply'))}</button><button class="btn btn-sm" data-act="payRegister">${ic('list-checks')}${esc(t('payRegister'))}</button><button class="btn btn-sm" data-act="printAll">${ic('printer')}${esc(t('printAll'))}</button></div>` : ''}
+  <div class="card metrics three">${metric(t('advOutTotal'), money(sum(bills, 'advLeft')))}${metric(t('cutTotal'), money(sum(bills, 'cut')))}${metric(t('s_feed'), money(sum(bills, 'feed')))}</div>
+  ${bills.length ? `<div class="toolbar"><span class="grow muted small">${bills.length} ${esc(t('farmers'))}</span><button class="btn btn-sm btn-primary" data-act="payAll">${ic('banknote')}${esc(t('payAll'))}</button><button class="btn btn-sm" data-act="waAll">${ic('send')}${esc(t('sendAll'))}</button><button class="btn btn-sm" data-act="bankCsv">${ic('bank')}${esc(t('bankFile'))}</button><button class="btn btn-sm" data-act="payRegister">${ic('list-checks')}${esc(t('payRegister'))}</button><button class="btn btn-sm" data-act="printAll">${ic('printer')}${esc(t('printAll'))}</button></div>` : ''}
   <div class="card flush">${bills.length ? `<ul class="list">${bills.map(b => `
-    <li class="tap" data-act="viewBill" data-id="${b.f.id}">${avatar(b.f)}
+    <li class="billrow"><div class="brow" data-act="viewBill" data-id="${b.f.id}">${avatar(b.f)}
       <div class="grow"><b>${esc(b.f.name)}</b><small class="num">#${esc(b.f.code)} · ${qtyf(b.litres)} L · ${money(b.milkAmt)}</small></div>
       <div class="amt"><span class="num${b.net < 0 ? ' neg' : ''}">${money(Math.abs(b.net))}</span><span class="pill ${b.net > 0 ? 'due' : b.net < 0 ? 'neg' : 'ok'}">${esc(t(b.net > 0 ? 'due' : b.net < 0 ? 'farmerOwes' : 'paid'))}</span></div>
-      ${b.net > 0 ? `<button class="btn btn-sm btn-primary" data-act="payBill" data-id="${b.f.id}">${esc(t('pay'))}</button>` : ic('chevron-right', 'chev')}</li>`).join('')}</ul>`
+      ${b.net > 0 ? `<button class="btn btn-sm btn-primary" data-act="payBill" data-id="${b.f.id}">${esc(t('pay'))}</button>` : ic('chevron-right', 'chev')}</div>
+      ${b.advLeft > 0 || b.cut > 0 ? `<div class="advrow"><span>${esc(t('advLeft'))}<b class="num">${money(b.advLeft)}</b></span>
+        <label>${esc(t('cutNow'))}<input class="cut num" data-cut="${b.f.id}" type="number" inputmode="decimal" min="0" step="1" placeholder="0" value="${esc(db.txns.find(x => x.id === `cut-${b.f.id}-${ui.billFrom}`)?.amount ?? '')}"></label></div>` : ''}</li>`).join('')}</ul>`
     : empty('receipt-text', t('noBills'))}</div></div>`;
 };
 function billPresets() {
@@ -657,7 +691,16 @@ const payNote = () => ui.billTo < today() ? `${t('paid')} ${fday(today())}` : ''
 const loanLeft = l => r2(num(l.amount) - sum(db.txns.filter(x => x.loan === l.id), 'amount'));
 
 SUBS.accounts = () => {
-  const seg = [['txn', 'farmerAcct'], ['loan', 'loans'], ['stock', 'feedStock'], ['expense', 'expenses'], ['sale', 'sales']];
+  const seg = [['txn', 'farmerAcct'], ['stock', 'feedStock'], ['sale', 'plantMilk'], ['ptx', 'plantMoney'], ['expense', 'expenses']];
+  const plants = () => {
+    const m = {}, at = b => { const k = String(b || '').trim() || t('plant'); return m[k] || (m[k] = { l: 0, milk: 0, adv: 0, rec: 0 }); };
+    for (const x of db.sales) { const o = at(x.buyer); o.l += num(x.qty); o.milk += num(x.amount); }
+    for (const x of db.ptx) at(x.buyer)[x.type === 'padvance' ? 'adv' : 'rec'] += num(x.amount);
+    return Object.entries(m).sort((a, b) => a[0].localeCompare(b[0]));
+  };
+  const plantCards = () => plants().map(([name, o]) => { const bal = r2(o.milk - o.adv - o.rec); return `<div class="card"><div class="card-h"><h2>${esc(name)}</h2></div>
+    <dl class="kv"><dt>${esc(t('milkSupplied'))}</dt><dd>${qtyf(o.l)} L · ${money(o.milk)}</dd><dt>${esc(t('advTaken'))}</dt><dd>${minus(o.adv)}</dd><dt>${esc(t('received'))}</dt><dd>${minus(o.rec)}</dd>
+      <dt class="tot">${esc(t(bal < 0 ? 'youOwePlant' : 'plantOwes'))}</dt><dd class="tot${bal < 0 ? ' neg' : ''}">${money(Math.abs(bal))}</dd></dl></div>`; }).join('');
   const stockNow = () => {
     const m = {};
     for (const x of db.stock) m[x.item] = (m[x.item] || 0) + num(x.qty);
@@ -671,18 +714,20 @@ SUBS.accounts = () => {
     expense: x => [t('cat_' + x.category), x.note],
     sale: x => [x.buyer || t('sales'), `${qtyf(x.qty)} L × ${money(x.rate)}${num(x.sent) ? ` · ${t('shortage')} ${qtyf(num(x.sent) - num(x.qty))} L` : ''}${num(x.fat) ? ` · ${t('fat')} ${x.fat}` : ''}`],
     loan: x => [farmerLabel(farmerById(x.farmer)), `${t('emi')} ${money(x.emi)} · ${t('outstanding')} ${money(loanLeft(x))}`],
-    stock: x => [x.item, `${x.qty} × ${money(x.rate)}${x.note ? ' · ' + x.note : ''}`]
+    stock: x => [x.item, `${x.qty} × ${money(x.rate)}${x.note ? ' · ' + x.note : ''}`],
+    ptx: x => [x.buyer || t('plant'), [t('s_' + x.type), x.note].filter(Boolean).join(' · ')]
   }[ui.acct];
   return `<div class="chips">${seg.map(([k, l]) => chipBtn('acct', k, t(l), ui.acct === k)).join('')}</div>
+  ${ui.acct === 'sale' || ui.acct === 'ptx' ? plantCards() : ''}
   ${ui.acct === 'stock' && stockNow().length ? `<div class="card"><div class="card-h"><h2>${esc(t('stockInHand'))}</h2></div><dl class="kv">${stockNow().map(([k, q]) => `<dt>${esc(k)}</dt><dd class="${q < 0 ? 'neg' : ''}">${r2(q)}</dd>`).join('')}</dl></div>` : ''}
   <div class="toolbar"><span class="grow muted num small">${rows.length ? money(sum(rows, 'amount')) : ''}</span>
-    ${ui.acct === 'txn' ? `<button class="btn" data-act="addRec" data-kind="product">${ic('truck')}${esc(t('addProduct'))}</button>` : ''}
+    ${ui.acct === 'txn' ? `<button class="btn" data-act="addRec" data-kind="product">${ic('package')}${esc(t('addProduct'))}</button>` : ''}
     <button class="btn btn-primary" data-act="addRec" data-kind="${ui.acct}">${ic('plus')}${esc(t(F.title))}</button></div>
   <div class="card flush">${rows.length ? `<ul class="list">${rows.map(x => { const [a, b] = line(x); return `
       <li class="tap" data-act="editRec" data-kind="${ui.acct}" data-id="${x.id}">
         <div class="grow"><b>${esc(a)}</b><small>${esc(fday(x.date))}${b ? ' · ' + esc(b) : ''}</small></div>
         <div class="amt num">${money(x.amount)}</div>${ic('chevron-right', 'chev')}</li>`; }).join('')}</ul>`
-      : empty({ txn: 'hand-coins', expense: 'truck', sale: 'indian-rupee', loan: 'bank', stock: 'package' }[ui.acct], t('noEntries'))}</div>`;
+      : empty({ txn: 'hand-coins', expense: 'truck', sale: 'truck', ptx: 'bank', loan: 'bank', stock: 'package' }[ui.acct], t('noEntries'))}</div>`;
 };
 
 SUBS.report = () => {
@@ -805,8 +850,8 @@ function loadDemo() {
   db.farmers.push(...farmers); db.milk.push(...milk);
   const tx = (i, back, type, amount, note) => db.txns.push({ id: `demo-t${db.txns.length}`, date: addDays(td, -back), farmer: 'demo-f' + i, type, amount, note });
   tx(0, 16, 'advance', 2000, 'Cash'); tx(3, 9, 'advance', 1500, 'Cash'); tx(7, 21, 'advance', 3000, 'Medical');
-  tx(1, 12, 'deduction', 1250, 'Cattle feed · 1 × ₹1,250.00'); tx(5, 5, 'deduction', 2500, 'Cattle feed · 2 × ₹1,250.00'); tx(9, 3, 'deduction', 450, 'Mineral mix · 1 × ₹450.00');
-  tx(2, 1, 'bonus', 300, 'Festival'); tx(6, 1, 'bonus', 300, 'Festival');
+  tx(1, 12, 'feed', 1250, 'Cattle feed · 1 × ₹1,250.00'); tx(5, 5, 'feed', 2500, 'Cattle feed · 2 × ₹1,250.00'); tx(9, 3, 'feed', 450, 'Mineral mix · 1 × ₹450.00');
+  tx(7, 8, 'advcut', 1000, ''); tx(2, 1, 'bonus', 300, 'Festival'); tx(6, 1, 'bonus', 300, 'Festival');
   // Pay off the two bill cycles before the previous one, oldest first, for most farmers. The previous and current cycles stay due.
   const prev = cyclePeriod(toDate(addDays(cyclePeriod()[0], -1))), older = cyclePeriod(toDate(addDays(prev[0], -1))), oldest = cyclePeriod(toDate(addDays(older[0], -1)));
   [oldest, older].forEach((p, c) => farmers.forEach((f, i) => {
@@ -915,7 +960,8 @@ function slipText(m) {
 function billText(b, from, to) {
   return [head(), `${t('bill')}: ${b.f.name} (${b.f.code})`, `${t('period')}: ${fdate(from)} – ${fdate(to)}`,
     `${t('litres')}: ${qtyf(b.litres)}`, `${t('milkAmt')}: ${money(b.milkAmt)}`, `${t('opening')}: ${money(b.opening)}`, b.bonus ? `${t('bonus')}: ${money(b.bonus)}` : '',
-    `${t('deductions')}: ${money(b.ded)}`, `${t('paid')}: ${money(b.paid)}`, `*${t('netPayable')}: ${money(b.net)}*`].filter(Boolean).join('\n');
+    b.feed ? `${t('s_feed')}: ${money(b.feed)}` : '', b.ded ? `${t('s_deduction')}: ${money(b.ded)}` : '', b.cut ? `${t('s_advcut')}: ${money(b.cut)}` : '',
+    `${t('paid')}: ${money(b.paid)}`, `*${t('netPayable')}: ${money(b.net)}*`, b.advLeft > 0 ? `${t('advLeft')}: ${money(b.advLeft)}` : ''].filter(Boolean).join('\n');
 }
 /** Farmer bill in muster layout: one row per date, morning and evening side by side. */
 function billHtml(b, from, to) {
@@ -942,14 +988,16 @@ function billHtml(b, from, to) {
       <tbody>${dates.map(d => `<tr><td class="d">${esc(fday(d))}</td>${cells(days[d]?.M)}${cells(days[d]?.E)}</tr>`).join('')}</tbody>
       <tfoot><tr><td class="d">${esc(t('total'))}</td>${cells(b.pm.filter(m => m.session === 'M'))}${cells(b.pm.filter(m => m.session === 'E'))}</tr></tfoot></table></div>
     <div class="bill-foot">
-      <div>${b.pt.length ? `<table class="ded"><thead><tr><th>${esc(t('date'))}</th><th>${esc(t('note'))}</th><th class="r">${esc(t('amount'))}</th></tr></thead>
-        <tbody>${b.pt.map(x => `<tr><td class="nw">${esc(fday(x.date))}</td><td>${esc([t('s_' + x.type), x.note].filter(Boolean).join(' · '))}</td><td class="r">${x.type === 'bonus' ? '+' : '−'}${r2(x.amount).toFixed(2)}</td></tr>`).join('')}</tbody></table>` : ''}</div>
+      <div>${b.pt.some(x => x.type !== 'advance') ? `<table class="ded"><thead><tr><th>${esc(t('date'))}</th><th>${esc(t('note'))}</th><th class="r">${esc(t('amount'))}</th></tr></thead>
+        <tbody>${b.pt.filter(x => x.type !== 'advance').map(x => `<tr><td class="nw">${esc(fday(x.date))}</td><td>${esc([t('s_' + x.type), x.note].filter(Boolean).join(' · '))}</td><td class="r">${x.type === 'bonus' ? '+' : '−'}${r2(x.amount).toFixed(2)}</td></tr>`).join('')}</tbody></table>` : ''}</div>
       <dl class="kv"><dt>${esc(t('totalLitres'))}</dt><dd>${qtyf(b.litres)} L</dd>
         <dt>${esc(t('milkAmt'))}</dt><dd>${money(b.milkAmt)}</dd>
         ${b.bonus ? `<dt>${esc(t('bonus'))}</dt><dd>${money(b.bonus)}</dd>` : ''}
         <dt>${esc(t('opening'))}</dt><dd>${money(b.opening)}</dd>
-        <dt>${esc(t('deductions'))}</dt><dd>${minus(b.ded)}</dd><dt>${esc(t('paid'))}</dt><dd>${minus(b.paid)}</dd>
-        <dt class="tot">${esc(t(b.net < 0 ? 'farmerOwes' : 'netPayable'))}</dt><dd class="tot">${money(Math.abs(b.net))}</dd></dl>
+        ${b.feed ? `<dt>${esc(t('s_feed'))}</dt><dd>${minus(b.feed)}</dd>` : ''}${b.ded ? `<dt>${esc(t('s_deduction'))}</dt><dd>${minus(b.ded)}</dd>` : ''}
+        ${b.cut ? `<dt>${esc(t('s_advcut'))}</dt><dd>${minus(b.cut)}</dd>` : ''}<dt>${esc(t('paid'))}</dt><dd>${minus(b.paid)}</dd>
+        <dt class="tot">${esc(t(b.net < 0 ? 'farmerOwes' : 'netPayable'))}</dt><dd class="tot">${money(Math.abs(b.net))}</dd>
+        ${b.advLeft > 0 || b.adv ? `<dt>${esc(t('advLeft'))}</dt><dd>${money(b.advLeft)}</dd>` : ''}</dl>
     </div>
     <div class="bill-sign"><span>${esc(t('farmerSign'))}</span><span>${esc(t('dairySign'))}</span></div></div>`;
 }
@@ -958,18 +1006,19 @@ function billHtml(b, from, to) {
 // field: [key, input type, label key, select options, option label prefix]
 const FORMS = {
   farmer: { store: 'farmers', title: 'addFarmer', fields: [['photo', 'photo', 'photo'], ['code', 'text', 'code'], ['name', 'text', 'name'], ['phone', 'tel', 'phone'], ['village', 'text', 'village'], ['type', 'select', 'milkType', ['cow', 'buffalo'], ''], ['status', 'select', 'status', ['active', 'inactive'], 'st_'], ['joined', 'date', 'joined'], ['upi', 'text', 'upiId'], ['bankName', 'text', 'bankName'], ['bankAcc', 'text', 'bankAcc'], ['ifsc', 'text', 'ifsc'], ['note', 'text', 'note']] },
-  txn: { store: 'txns', title: 'addTxn', fields: [['date', 'date', 'date'], ['farmer', 'farmer', 'farmer'], ['type', 'select', 'type', ['advance', 'deduction', 'payment', 'bonus'], ''], ['amount', 'number', 'amount'], ['note', 'text', 'note']] },
+  txn: { store: 'txns', title: 'addTxn', fields: [['date', 'date', 'date'], ['farmer', 'farmer', 'farmer'], ['type', 'select', 'type', ['advance', 'advcut', 'feed', 'deduction', 'payment', 'bonus'], ''], ['amount', 'number', 'amount'], ['note', 'text', 'note']] },
   expense: { store: 'expenses', title: 'addExpense', fields: [['date', 'date', 'date'], ['category', 'select', 'category', EXP_CATS, 'cat_'], ['amount', 'number', 'amount'], ['note', 'text', 'note']] },
   product: { store: 'txns', title: 'addProduct', fields: [['date', 'date', 'date'], ['farmer', 'farmer', 'farmer'], ['item', 'text', 'item'], ['qty', 'number', 'qty'], ['rate', 'number', 'rate']] },
   sale: { store: 'sales', title: 'addSale', fields: [['date', 'date', 'date'], ['buyer', 'text', 'buyer'], ['sent', 'number', 'sentQty'], ['qty', 'number', 'acceptedQty'], ['fat', 'number', 'plantFat'], ['snf', 'number', 'plantSnf'], ['rate', 'number', 'rate'], ['note', 'text', 'note']] },
   loan: { store: 'loans', title: 'addLoan', fields: [['date', 'date', 'date'], ['farmer', 'farmer', 'farmer'], ['amount', 'number', 'loanAmt'], ['emi', 'number', 'emi'], ['note', 'text', 'note']] },
+  ptx: { store: 'ptx', title: 'addPlantTxn', fields: [['date', 'date', 'date'], ['buyer', 'text', 'buyer'], ['type', 'select', 'type', ['padvance', 'preceipt'], ''], ['amount', 'number', 'amount'], ['note', 'text', 'note']] },
   stock: { store: 'stock', title: 'addStock', fields: [['date', 'date', 'date'], ['item', 'text', 'item'], ['qty', 'number', 'qty'], ['rate', 'number', 'buyRate'], ['note', 'text', 'note']] }
 };
 function nextCode() { return String(db.farmers.reduce((mx, f) => Math.max(mx, Math.floor(num(f.code))), 0) + 1); }
 function openForm(kind, rec = {}) {
   const F = FORMS[kind];
   ui.form = { kind, id: rec.id || null };
-  const d = { date: today(), ...(kind === 'product' || kind === 'stock' ? { item: t('cattleFeed') } : {}), ...(kind === 'farmer' && !rec.id ? { code: nextCode(), type: 'cow', status: 'active', joined: today() } : {}), ...rec };
+  const d = { date: today(), ...(kind === 'product' || kind === 'stock' ? { item: t('cattleFeed') } : {}), ...((kind === 'sale' || kind === 'ptx') && !rec.id ? { buyer: [...db.sales, ...db.ptx].sort((a, b) => a.date.localeCompare(b.date)).pop()?.buyer || '' } : {}), ...(kind === 'farmer' && !rec.id ? { code: nextCode(), type: 'cow', status: 'active', joined: today() } : {}), ...rec };
   const field = ([k, ty, lab, opts, pre]) => {
     const v = d[k] ?? '';
     if (ty === 'photo') return `<div class="lab"><span>${esc(t(lab))}</span><div class="photo-row"><span id="phPrev">${avatar({ name: d.name, photo: v, type: d.type })}</span>
@@ -1000,9 +1049,9 @@ function submitForm(form) {
   if ((kind === 'txn' || kind === 'product') && !v.farmer) return fail('farmerReq', 'farmer');
   if (kind === 'product') {
     if (!(v.qty > 0 && v.rate > 0)) return fail('qtyRateReq', v.qty > 0 ? 'rate' : 'qty');
-    v = { date: v.date, farmer: v.farmer, type: 'deduction', amount: r2(v.qty * v.rate), item: v.item || t('cattleFeed'), qty: v.qty, note: `${v.item || t('cattleFeed')} · ${v.qty} × ${money(v.rate)}` };
+    v = { date: v.date, farmer: v.farmer, type: 'feed', amount: r2(v.qty * v.rate), item: v.item || t('cattleFeed'), qty: v.qty, note: `${v.item || t('cattleFeed')} · ${v.qty} × ${money(v.rate)}` };
   }
-  if ((kind === 'txn' || kind === 'expense') && !(v.amount > 0)) return fail('amountReq', 'amount');
+  if ((kind === 'txn' || kind === 'expense' || kind === 'ptx') && !(v.amount > 0)) return fail('amountReq', 'amount');
   if (kind === 'loan') { if (!v.farmer) return fail('farmerReq', 'farmer'); if (!(v.amount > 0)) return fail('amountReq', 'amount'); if (!(v.emi > 0)) return fail('amountReq', 'emi'); }
   if (kind === 'stock') { if (!v.item) return fail('itemReq', 'item'); if (!(v.qty > 0)) return fail('qtyRateReq', 'qty'); v.amount = r2(v.qty * v.rate); }
   if (kind === 'sale') { if (!(v.qty > 0 && v.rate > 0)) return fail('qtyRateReq', v.qty > 0 ? 'rate' : 'qty'); v.amount = r2(v.qty * v.rate); }
@@ -1042,12 +1091,12 @@ const ACT = {
       `${t('avgFat')}: ${d.fat}`, `${t('avgSnf')}: ${d.snf}`, `*${t('amount')}: ${money(d.amount)}*`].filter(Boolean).join('\n'));
   },
   payRegister: () => {
-    const bills = billsFor(ui.billFrom, ui.billTo), n = v => r2(v).toFixed(2);
+    const bills = billsFor(ui.billFrom, ui.billTo), n = v => num(v) ? r2(v).toFixed(2) : '', cols = ['milkAmt', 'bonus', 'feed', 'ded', 'cut', 'paid'];
     printHtml(`<div class="billdoc"><h3>${esc(db.settings.dairyName || t('app'))}</h3>
       <div class="meta"><span>${esc(t('payRegister'))}</span><span>${esc(fday(ui.billFrom))} – ${esc(fdate(ui.billTo))}</span></div>
-      <table><thead><tr><th>${esc(t('code'))}</th><th>${esc(t('name'))}</th><th class="r">${esc(t('litres'))}</th><th class="r">${esc(t('milkAmt'))}</th><th class="r">${esc(t('bonus'))}</th><th class="r">${esc(t('deductions'))}</th><th class="r">${esc(t('paid'))}</th><th class="r">${esc(t('netPayable'))}</th><th class="sign">${esc(t('signature'))}</th></tr></thead>
-      <tbody>${bills.map(b => `<tr><td>${esc(b.f.code)}</td><td>${esc(b.f.name)}</td><td class="r">${qtyf(b.litres)}</td><td class="r">${n(b.milkAmt)}</td><td class="r">${n(b.bonus)}</td><td class="r">${n(b.ded)}</td><td class="r">${n(b.paid)}</td><td class="r"><b>${n(b.net)}</b></td><td class="sign"></td></tr>`).join('')}
-      <tr class="sum"><td>${esc(t('total'))}</td><td></td><td class="r">${qtyf(sum(bills, 'litres'))}</td><td class="r">${n(sum(bills, 'milkAmt'))}</td><td class="r">${n(sum(bills, 'bonus'))}</td><td class="r">${n(sum(bills, 'ded'))}</td><td class="r">${n(sum(bills, 'paid'))}</td><td class="r">${n(sum(bills, 'net'))}</td><td></td></tr></tbody></table></div>`);
+      <table><thead><tr><th>${esc(t('code'))}</th><th>${esc(t('name'))}</th><th class="r">${esc(t('litres'))}</th><th class="r">${esc(t('milkAmt'))}</th><th class="r">${esc(t('bonus'))}</th><th class="r">${esc(t('s_feed'))}</th><th class="r">${esc(t('s_deduction'))}</th><th class="r">${esc(t('s_advcut'))}</th><th class="r">${esc(t('paid'))}</th><th class="r">${esc(t('netPayable'))}</th><th class="r">${esc(t('advLeft'))}</th><th class="sign">${esc(t('signature'))}</th></tr></thead>
+      <tbody>${bills.map(b => `<tr><td>${esc(b.f.code)}</td><td>${esc(b.f.name)}</td><td class="r">${qtyf(b.litres)}</td>${cols.map(k => `<td class="r">${n(b[k])}</td>`).join('')}<td class="r"><b>${r2(b.net).toFixed(2)}</b></td><td class="r">${n(b.advLeft)}</td><td class="sign"></td></tr>`).join('')}
+      <tr class="sum"><td>${esc(t('total'))}</td><td></td><td class="r">${qtyf(sum(bills, 'litres'))}</td>${cols.map(k => `<td class="r">${n(sum(bills, k))}</td>`).join('')}<td class="r">${r2(sum(bills, 'net')).toFixed(2)}</td><td class="r">${n(sum(bills, 'advLeft'))}</td><td></td></tr></tbody></table></div>`);
   },
   signIn: () => authEmail('emailIn'),
   signUp: () => authEmail('emailUp'),
@@ -1159,7 +1208,7 @@ const ACT = {
   csv: d => {
     const name = id => farmerById(id)?.name ?? '', code = id => farmerById(id)?.code ?? '';
     if (d.v === 'milk') csv([['Date', 'Session', 'Code', 'Farmer', 'Litres', 'Fat', 'SNF', 'Rate', 'Amount'], ...[...db.milk].sort(byDate).map(m => [m.date, m.session === 'M' ? 'Morning' : 'Evening', code(m.farmer), name(m.farmer), m.qty, m.fat, m.snf, m.rate, m.amount])], 'milk-entries.csv');
-    if (d.v === 'bal') csv([['Code', 'Name', 'Phone', 'Village', 'Milk type', 'Total litres', 'Milk amount', 'Advances+deductions', 'Paid', 'Balance payable'], ...[...db.farmers].sort(codeSort).map(f => { const ms = db.milk.filter(m => m.farmer === f.id), ts = db.txns.filter(x => x.farmer === f.id); return [f.code, f.name, f.phone, f.village, f.type, sum(ms, 'qty'), sum(ms, 'amount'), sum(ts.filter(x => x.type !== 'payment' && x.type !== 'bonus'), 'amount'), sum(ts.filter(x => x.type === 'payment'), 'amount'), balance(f.id)]; })], 'farmer-balances.csv');
+    if (d.v === 'bal') csv([['Code', 'Name', 'Phone', 'Village', 'Milk type', 'Total litres', 'Milk amount', 'Feed+deductions+advance cut', 'Paid', 'Balance payable'], ...[...db.farmers].sort(codeSort).map(f => { const ms = db.milk.filter(m => m.farmer === f.id), ts = db.txns.filter(x => x.farmer === f.id); return [f.code, f.name, f.phone, f.village, f.type, sum(ms, 'qty'), sum(ms, 'amount'), sum(ts.filter(x => ['deduction', 'feed', 'advcut'].includes(x.type)), 'amount'), sum(ts.filter(x => x.type === 'payment'), 'amount'), balance(f.id)]; })], 'farmer-balances.csv');
     if (d.v === 'exp') csv([['Date', 'Category', 'Note', 'Amount'], ...db.expenses.map(e => [e.date, e.category, e.note, e.amount])], 'expenses.csv');
     if (d.v === 'sales') csv([['Date', 'Buyer', 'Litres', 'Rate', 'Amount', 'Note'], ...db.sales.map(s => [s.date, s.buyer, s.qty, s.rate, s.amount, s.note])], 'milk-sales.csv');
   },
@@ -1332,6 +1381,7 @@ function rateExamples() {
 
 /* ---------- events ---------- */
 document.addEventListener('click', e => {
+  if (e.target.closest('.advrow')) return;   // typing an advance cut must not open the bill
   const el = e.target.closest('[data-act]');
   if (!el) return;
   e.preventDefault();
@@ -1360,6 +1410,7 @@ document.addEventListener('change', e => {
   else if (id === 'nFrom' || id === 'nTo') { if (v) { ui[id === 'nFrom' ? 'bonFrom' : 'bonTo'] = v; render(); } }
   else if (id === 'rFrom' || id === 'rTo') { if (v) { ui[id === 'rFrom' ? 'repFrom' : 'repTo'] = v; render(); } }
   else if (e.target.matches('[data-rate]')) rateExamples();
+  else if (e.target.matches('.cut')) setCut(e.target.dataset.cut, num(v));
   else if (id === 'restoreFile') restoreFrom(e.target);
   else if (id === 'photoFile') photoFrom(e.target);
 });

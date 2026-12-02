@@ -6,7 +6,7 @@
 const Sync = (() => {
   const AUTH_KEY = 'milkCollection.v2.auth', BASE_KEY = 'milkCollection.v2.base', LAST_UID_KEY = 'milkCollection.v2.lastUid', PORTAL_KEY = 'milkCollection.v2.portal';
   const cfg = typeof SYNC_CONFIG === 'object' && SYNC_CONFIG ? SYNC_CONFIG : {};
-  const CORE = ['farmers', 'txns', 'expenses', 'sales', 'loans', 'stock', 'log'];
+  const CORE = ['farmers', 'txns', 'expenses', 'sales', 'ptx', 'loans', 'stock', 'log'];
   const LOCAL_SETTINGS = ['theme', 'lastBackup'];   // stay on this phone only
   const CHUNK = 400;
 
