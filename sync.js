@@ -1,13 +1,11 @@
 'use strict';
-/* Cloud sync over the Firebase REST APIs (Authentication + Realtime Database). No SDK.
+/* Cloud sync. Sign-in uses the Firebase Auth library (vendor/); data goes over the Realtime Database REST API.
    Every phone keeps its full copy and works offline. A sync fetches the cloud copy, merges
    record by record against what this phone last saw, then uploads only what changed here.
    Uses globals from app.js: db, ui, $, t, ic, locale, persist, render, normalize. */
 const Sync = (() => {
-  const AUTH_KEY = 'milkCollection.v2.auth', BASE_KEY = 'milkCollection.v2.base';
+  const AUTH_KEY = 'milkCollection.v2.auth', BASE_KEY = 'milkCollection.v2.base', LAST_UID_KEY = 'milkCollection.v2.lastUid';
   const cfg = typeof SYNC_CONFIG === 'object' && SYNC_CONFIG ? SYNC_CONFIG : {};
-  const authURL = cfg.authURL || 'https://identitytoolkit.googleapis.com/v1';
-  const tokenURL = cfg.tokenURL || 'https://securetoken.googleapis.com/v1/token';
   const CORE = ['farmers', 'txns', 'expenses', 'sales'];
   const LOCAL_SETTINGS = ['theme', 'lastBackup'];   // stay on this phone only
   const CHUNK = 400;
@@ -15,11 +13,12 @@ const Sync = (() => {
   const read = k => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } };
   const write = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* best effort */ } };
 
-  let auth = read(AUTH_KEY);
+  let auth = read(AUTH_KEY);     // { uid, label, last }: remembered so the screen is right before the library wakes up
+  let fa = null, user = null, otp = null, verifier = null;
   let state = 'idle';            // idle | syncing | offline | error
   let running = false, again = false, timer = 0, pendingRender = false;
 
-  const configured = () => !!(cfg.apiKey && cfg.databaseURL);
+  const configured = () => !!(cfg.apiKey && cfg.databaseURL && typeof firebase !== 'undefined');
   const signedIn = () => !!auth;
 
   /* ---------- comparing records ---------- */
@@ -56,38 +55,78 @@ const Sync = (() => {
   }
   function setAuth(a) { auth = a; write(AUTH_KEY, a); }
   async function token() {
-    if (auth.token && Date.now() < auth.exp) return auth.token;
-    const j = await call(`${tokenURL}?key=${encodeURIComponent(cfg.apiKey)}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(auth.refresh)
-    });
-    setAuth({ ...auth, token: j.id_token, refresh: j.refresh_token || auth.refresh, exp: Date.now() + (+j.expires_in - 60) * 1000 });
-    return auth.token;
+    if (!user) { const e = new TypeError('not ready'); throw e; }   // library still starting, or offline at launch
+    return user.getIdToken();
   }
-  const dbUrl = (path, tok) => `${cfg.databaseURL.replace(/\/$/, '')}/dairies/${auth.uid}${path}.json?auth=${encodeURIComponent(tok)}`;
+  const dbUrl = (path, tok) => `${cfg.databaseURL.replace(/\/$/, '')}/dairies/${auth.uid}${path}.json?${cfg.dbQuery || ''}auth=${encodeURIComponent(tok)}`;
 
   /* ---------- sign in / out ---------- */
-  async function sign(kind, email, password) {
-    const j = await call(`${authURL}/accounts:${kind}?key=${encodeURIComponent(cfg.apiKey)}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password, returnSecureToken: true })
-    });
-    setAuth({ email: j.email, uid: j.localId, refresh: j.refreshToken, token: j.idToken, exp: Date.now() + (+j.expiresIn - 60) * 1000, last: 0 });
-    write(BASE_KEY, null);
-    await run(true);
+  function init() {
+    if (!configured()) return;
+    const sameSite = /\.(web\.app|firebaseapp\.com)$/.test(location.hostname);
+    firebase.initializeApp({ apiKey: cfg.apiKey, authDomain: sameSite ? location.hostname : cfg.authDomain, projectId: cfg.projectId, appId: cfg.appId });
+    fa = firebase.auth();
+    if (cfg.emulator) fa.useEmulator(cfg.emulator, { disableWarnings: true });
+    fa.useDeviceLanguage();
+    fa.onAuthStateChanged(onUser);
+    fa.getRedirectResult().catch(e => { const m = authMsg(e); if (m) notify(t(m), 'error'); });
   }
-  const sendReset = email => call(`${authURL}/accounts:sendOobCode?key=${encodeURIComponent(cfg.apiKey)}`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ requestType: 'PASSWORD_RESET', email })
-  });
-  function signOut() { clearTimeout(timer); setAuth(null); write(BASE_KEY, null); state = 'idle'; paint(); }
+  async function onUser(u) {
+    if (!u) {
+      user = null;
+      if (auth) { setAuth(null); write(BASE_KEY, null); state = 'idle'; refresh(); }
+      return;
+    }
+    const prev = localStorage.getItem(LAST_UID_KEY);
+    if (prev && prev !== u.uid && (db.farmers.length || db.milk.length)) {
+      // This phone still holds another account's register: never mix two dairies without asking.
+      if (!await ask({ title: t('otherAccount'), text: t('otherAccountText'), ok: t('continue'), danger: true })) { fa.signOut(); return; }
+    }
+    user = u;
+    const label = u.email || u.phoneNumber || u.displayName || '';
+    if (!auth || auth.uid !== u.uid) { write(BASE_KEY, null); setAuth({ uid: u.uid, label, last: 0 }); }
+    try { localStorage.setItem(LAST_UID_KEY, u.uid); } catch (e) { /* ignore */ }
+    refresh();
+    run(false);
+  }
+  const emailIn = (email, pw) => fa.signInWithEmailAndPassword(email, pw);
+  const emailUp = (email, pw) => fa.createUserWithEmailAndPassword(email, pw);
+  const sendReset = email => fa.sendPasswordResetEmail(email);
+  async function google() {
+    const p = new firebase.auth.GoogleAuthProvider();
+    p.setCustomParameters({ prompt: 'select_account' });
+    try { await fa.signInWithPopup(p); }
+    catch (e) {
+      if (e && (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment')) return fa.signInWithRedirect(p);
+      throw e;
+    }
+  }
+  async function phoneSend(number) {
+    if (!verifier) verifier = new firebase.auth.RecaptchaVerifier('recap', { size: 'invisible' });
+    try { otp = await fa.signInWithPhoneNumber(number, verifier); }
+    catch (e) { try { verifier.clear(); } catch (x) { /* ignore */ } verifier = null; throw e; }
+  }
+  async function phoneVerify(code) { if (!otp) throw Object.assign(new Error('no otp'), { code: 'auth/invalid-verification-code' }); await otp.confirm(code); otp = null; }
+  function signOut() {
+    clearTimeout(timer); user = null; otp = null;
+    setAuth(null); write(BASE_KEY, null); state = 'idle'; paint();
+    if (fa) fa.signOut().catch(() => {});
+  }
   /** Forget what was synced, so the next sync merges instead of deleting (used after a restore). */
   function reset() { write(BASE_KEY, null); }
+  /** Message key for a sign-in error, or '' when the person simply closed the window. */
   function authMsg(e) {
-    const m = String(e && e.message || '');
-    if (e instanceof TypeError) return 'syncOffline';
-    if (m.includes('EMAIL_EXISTS')) return 'authExists';
-    if (m.includes('WEAK_PASSWORD')) return 'authWeak';
-    return 'authBad';
+    const c = String(e && e.code || '');
+    if (/popup-closed|cancelled-popup|user-cancelled|redirect-cancelled/.test(c)) return '';
+    if (/network-request-failed/.test(c) || e instanceof TypeError) return 'syncOffline';
+    if (/email-already-in-use/.test(c)) return 'authExists';
+    if (/weak-password/.test(c)) return 'authWeak';
+    if (/invalid-credential|wrong-password|user-not-found|invalid-email|invalid-login/.test(c)) return 'authBad';
+    if (/operation-not-allowed|billing-not-enabled|unauthorized-domain/.test(c)) return 'authOff';
+    if (/invalid-phone-number|missing-phone-number/.test(c)) return 'phoneBad';
+    if (/invalid-verification-code|missing-verification-code|code-expired/.test(c)) return 'otpBad';
+    if (/too-many-requests|quota-exceeded/.test(c)) return 'tooMany';
+    return 'authFail';
   }
 
   /* ---------- the sync itself ---------- */
@@ -194,7 +233,7 @@ const Sync = (() => {
       setState('idle');
     } catch (e) {
       console.error(e);
-      if (e.status === 400 && /TOKEN|USER_/.test(e.message)) { signOut(); }   // account removed or password changed elsewhere
+      if (/user-token-expired|user-disabled|user-not-found/.test(String(e.code || ''))) signOut();   // account removed or password changed elsewhere
       else setState(e instanceof TypeError || !navigator.onLine ? 'offline' : 'error');
       clearTimeout(timer); if (auth) timer = setTimeout(() => run(false), 60000);
     } finally {
@@ -210,6 +249,8 @@ const Sync = (() => {
       (ui.tab === 'entry' && ($('#eQty')?.value || $('#eCode')?.value));
   }
   function showChanges() { if (busyTyping()) pendingRender = true; else render(); }
+  /** Sign-in state changed: redraw unless the person is in the middle of typing an entry. */
+  function refresh() { if ($('#dlg').open || $('#ask').open || (ui.tab === 'entry' && ($('#eQty')?.value || $('#eCode')?.value))) { pendingRender = true; paint(); } else render(); }
   function setState(s) { state = s; paint(); }
   function statusText() {
     if (state === 'syncing') return t('syncing');
@@ -231,12 +272,13 @@ const Sync = (() => {
   function touch() { if (!configured() || !auth) return; clearTimeout(timer); timer = setTimeout(() => run(false), 2500); }
   function start() {
     paint();
-    if (!configured() || !auth) return;
-    run(false);
+    if (!configured()) return;
+    init();
     window.addEventListener('online', () => run(false));
     document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - (auth && auth.last || 0) > 30000) run(false); });
     setInterval(() => { if (!document.hidden && auth) { if (pendingRender && !busyTyping()) render(); run(false); } }, 120000);
   }
 
-  return { configured, signedIn, sign, sendReset, signOut, reset, authMsg, run, touch, start, paint, statusText, email: () => auth && auth.email };
+  return { configured, signedIn, emailIn, emailUp, google, phoneSend, phoneVerify, sendReset, signOut, reset, authMsg, run, touch, start, paint, statusText,
+    phoneOn: () => !!cfg.phone, email: () => auth && auth.label };
 })();

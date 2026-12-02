@@ -1,0 +1,4 @@
+Firebase JavaScript SDK 13.4.0 (vendor/firebase-app-compat.js, vendor/firebase-auth-compat.js)
+Copyright Google LLC. Licensed under the Apache License, Version 2.0.
+https://github.com/firebase/firebase-js-sdk/blob/main/LICENSE
+https://www.apache.org/licenses/LICENSE-2.0

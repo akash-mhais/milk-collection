@@ -1,0 +1,20 @@
+{
+  "database": { "rules": "database.rules.json" },
+  "hosting": {
+    "public": ".",
+    "ignore": ["firebase.json", "database.rules.json", ".firebaserc", "**/.*", "tools/**", "README.md", "**/node_modules/**"],
+    "headers": [{ "source": "sw.js", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }]
+  },
+  "auth": {
+    "providers": {
+      "emailPassword": true,
+      "googleSignIn": { "oAuthBrandDisplayName": "Milk Collection", "supportEmail": "akashmhais2004@gmail.com" }
+    }
+  },
+  "emulators": {
+    "auth": { "port": 9099 },
+    "database": { "port": 9000 },
+    "ui": { "enabled": false },
+    "singleProjectMode": true
+  }
+}

@@ -305,6 +305,38 @@ th.sign,td.sign{min-width:90px}
 .balance b.neg{color:var(--neg)}
 .balance b.mail{font-size:17px;letter-spacing:0;color:var(--ink);word-break:break-all}
 
+/* ---------- muster bill ---------- */
+.bill-head{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;padding-bottom:10px;margin-bottom:10px;border-bottom:2px solid var(--ink)}
+.bill-head h3{font-size:20px}
+.bill-head span{display:block;font-size:12.5px;color:var(--muted)}
+.bill-head .r{text-align:right}
+.bill-head b{font-size:14px;white-space:nowrap}
+.bill-party{display:flex;flex-direction:column;gap:1px;margin-bottom:12px}
+.bill-party b{font-size:16px}
+.bill-party span{font-size:12.5px;color:var(--muted)}
+table.muster{font-size:12px;border:1px solid var(--line2)}
+.muster th,.muster td{padding:5px 6px;text-align:right;white-space:nowrap;border:1px solid var(--line)}
+.muster th{background:var(--sunken);color:var(--ink);text-align:center;font-size:11.5px}
+.muster .d{text-align:left}
+.muster .e{font-weight:650;border-right:1px solid var(--line2)}
+.muster tfoot td{font-weight:700;background:var(--sunken)}
+.bill-foot{display:grid;gap:14px;margin-top:14px}
+table.ded{font-size:12.5px}
+.billdoc .bill-foot .kv{margin:0;padding:12px 14px;gap:7px 14px;font-size:13.5px;border:1px solid var(--line2);border-radius:10px}
+.bill-sign{display:none}
+
+/* ---------- sign in ---------- */
+.gbtn{background:var(--surface);border-color:var(--line2);font-weight:650}
+.glogo{width:20px;height:20px;flex:none}
+.or{display:flex;align-items:center;gap:12px;margin:16px 0;color:var(--muted);font-size:12.5px}
+.or::before,.or::after{content:"";flex:1;height:1px;background:var(--line)}
+.tel{display:flex;align-items:center;margin-top:6px;border:1.5px solid var(--line2);border-radius:var(--r);background:var(--surface)}
+.tel:focus-within{border-color:var(--accent);box-shadow:0 0 0 4px var(--accent-soft)}
+.tel>span{padding:0 4px 0 13px;font-size:18px;font-weight:650;color:var(--muted)}
+.tel input{margin:0;border:0;background:none;box-shadow:none!important;min-height:54px;font-size:20px;font-weight:700;letter-spacing:.04em;padding-left:8px}
+.notice.info{background:var(--accent-soft);color:var(--accent)}
+#recap{position:fixed;bottom:0;right:0;z-index:70}
+
 /* ---------- sheet, modal, toast ---------- */
 dialog{border:0;padding:0;color:var(--ink);background:var(--surface)}
 dialog::backdrop{background:rgba(8,12,24,.5)}
@@ -357,6 +389,8 @@ dialog::backdrop{background:rgba(8,12,24,.5)}
   .split{grid-template-columns:minmax(0,440px) minmax(0,1fr);align-items:start}
   .dash{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);align-items:start}
   .dash .stats{grid-template-columns:1fr 1fr}
+  .bill-foot{grid-template-columns:1.2fr 1fr;align-items:start}
+  .sheet:has(.muster){max-width:900px}
   .sheet{inset:0;margin:auto;max-width:560px;height:fit-content;max-height:86dvh;border-radius:22px}
   #dlgBody{padding:18px 22px 22px}
   #dlgBody::before{display:none}
@@ -370,7 +404,18 @@ dialog::backdrop{background:rgba(8,12,24,.5)}
 }
 
 @media print{
-  :root{--ink:#000;--muted:#444;--line:#bbb;--line2:#888}
+  @page{size:A4;margin:11mm}
+  :root,:root[data-theme]{--ink:#000;--ink2:#000;--muted:#333;--line:#999;--line2:#444;--sunken:#ececec;--surface:#fff;--bg:#fff;--neg:#000;--pos:#000;--accent:#000;color-scheme:light}
+  *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .tablewrap{overflow:visible;margin:0;padding:0}
+  table{font-size:9.5pt}
+  .bill-head h3{font-size:18pt}
+  table.muster{font-size:9pt}
+  .muster th,.muster td{padding:3.5pt 5pt}
+  .bill-foot{grid-template-columns:1.2fr 1fr;align-items:start}
+  .bill-sign{display:flex;justify-content:space-between;margin-top:20mm;font-size:10pt}
+  .bill-sign span{min-width:48mm;padding-top:4pt;border-top:1px solid #000;text-align:center}
+  tr{break-inside:avoid}
   body{background:#fff;padding:0;color:#000}
   body>*:not(#print){display:none!important}
   #print{display:block}

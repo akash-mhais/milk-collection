@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline web app. All data lives in this browser (localStorage). */
 
-const APP_VERSION = '2.3.0';
+const APP_VERSION = '3.0.0';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -78,7 +78,7 @@ const ui = {
   tab: 'home', sub: '', fFilter: 'all', date: today(), session: new Date().getHours() < 13 ? 'M' : 'E',
   editMilk: null, rateTouched: false, search: '', acct: 'txn',
   billFrom: '', billTo: '', repFrom: '', repTo: '', form: null, lastSlip: null,
-  bonFrom: '', bonTo: '', bonRate: '', rateType: 'cow'
+  bonFrom: '', bonTo: '', bonRate: '', rateType: 'cow', authTab: 'phone', otpFor: ''
 };
 
 /* ---------- domain ---------- */
@@ -266,6 +266,7 @@ const pendingHtml = (pend, limit) => pend.length
   ? `<div class="chips wrap">${pend.slice(0, limit).map(f => `<button class="chip" data-act="pick" data-id="${f.id}"><b class="num">${esc(f.code)}</b>${esc(f.name)}</button>`).join('')}${pend.length > limit ? `<span class="chip ghost num">+${pend.length - limit}</span>` : ''}</div>`
   : `<p class="done">${ic('circle-check')}<span>${esc(t('allDone'))}</span></p>`;
 const backupStale = () => db.milk.length > 20 && (!db.settings.lastBackup || (Date.now() - new Date(db.settings.lastBackup).getTime()) > 7 * 864e5);
+const signInNotice = () => Sync.configured() && !Sync.signedIn() ? `<div class="notice info">${ic('cloud')}<span>${esc(t('homeSignIn'))}</span><button class="btn btn-sm" data-act="goSub" data-v="sync">${esc(t('signIn'))}</button></div>` : '';
 const backupNotice = () => backupStale() ? `<div class="notice">${ic('triangle-alert')}<span>${esc(t('backupHint'))}</span><button class="btn btn-sm" data-act="backup">${esc(t('backupNow'))}</button></div>` : '';
 
 /* ---------- views ---------- */
@@ -276,7 +277,8 @@ VIEWS.home = () => {
   if (!db.farmers.length) {
     return `<div class="narrow"><div class="card welcome">${empty('droplet', t('noFarmers'),
       `<button class="btn btn-primary btn-lg" data-act="addFarmer">${ic('user-plus')}${esc(t('addFarmer'))}</button>
-       <button class="btn" data-act="goSub" data-v="rates">${ic('sliders-horizontal')}${esc(t('rateChart'))}</button>`)}</div></div>`;
+       <button class="btn" data-act="goSub" data-v="rates">${ic('sliders-horizontal')}${esc(t('rateChart'))}</button>
+       ${Sync.configured() && !Sync.signedIn() ? `<button class="btn" data-act="goSub" data-v="sync">${ic('cloud')}${esc(t('haveAccount'))}</button>` : ''}`)}</div></div>`;
   }
   const tl = db.milk.filter(m => m.date === today());
   const part = s => { const x = tl.filter(m => m.session === s); return `<div>${ic(s === 'M' ? 'sun' : 'moon')}<span>${esc(sessName(s))}</span><b class="num">${qtyf(sum(x, 'qty'))} L</b><small class="num">${x.length} ${esc(t('entriesCount'))}</small></div>`; };
@@ -289,7 +291,7 @@ VIEWS.home = () => {
   const pend = pendingFor(today(), sess);
   const stat = (icon, label, value, act, v) => `<button class="stat" data-act="${act}" data-v="${v}"><span class="stat-ic">${ic(icon)}</span><span class="lbl">${esc(label)}</span><b class="num">${value}</b></button>`;
   const recent = db.milk.slice(-5).reverse();
-  return `${backupNotice()}
+  return `${backupNotice()}${signInNotice()}
   <div class="dash"><div>
     <section class="hero">
       <div class="hero-top"><span>${esc(t('todayColl'))}</span><span class="num">${tl.length} ${esc(t('entriesCount'))}</span></div>
@@ -419,27 +421,47 @@ VIEWS.more = () => {
     <p class="foot">${esc(t('app'))} ${APP_VERSION}</p></div>`;
 };
 
+const G_LOGO = '<svg class="glogo" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>';
 SUBS.sync = () => {
   if (!Sync.configured()) return `<div class="card">${empty('cloud-off', t('syncSetup'))}</div>`;
   if (Sync.signedIn()) return `<div class="card">
       <div class="balance"><span class="lbl">${esc(t('signedInAs'))}</span><b class="mail">${esc(Sync.email())}</b><span class="muted small" id="syncStatus">${esc(Sync.statusText())}</span></div>
       <div class="actions top0"><button class="btn btn-primary" data-act="syncNow">${ic('refresh-cw')}${esc(t('syncNow'))}</button>
         <button class="btn" data-act="signOut">${ic('log-out')}${esc(t('signOut'))}</button></div></div>
-    <p class="note">${esc(t('syncIntro'))}</p>`;
-  return `<div class="card"><p class="note">${esc(t('syncIntro'))}</p>
-    <form id="authForm" novalidate>
+    <p class="note">${esc(t('syncIntro'))}</p><p class="note">${esc(t('sameMethod'))}</p>`;
+  const phone = Sync.phoneOn(), tab = phone ? ui.authTab : 'email';
+  const phoneForm = ui.otpFor ? `<form id="otpForm" novalidate>
+      <p class="note">${esc(t('otpSent'))} <b class="ink num">${esc(ui.otpFor)}</b></p>
+      <label class="field">${esc(t('otp'))}<input id="aOtp" class="big" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label>
+      <button class="btn btn-primary btn-lg" data-act="otpVerify">${esc(t('verify'))}</button>
+      <div class="actions fill"><button type="button" class="btn" data-act="otpBack">${esc(t('changeNumber'))}</button></div></form>`
+    : `<form id="phoneForm" novalidate>
+      <div class="lab field"><span>${esc(t('mobile'))}</span><div class="tel"><span class="num">+91</span><input id="aPhone" type="tel" inputmode="numeric" autocomplete="tel-national" maxlength="10" aria-label="${esc(t('mobile'))}"></div></div>
+      <button class="btn btn-primary btn-lg" data-act="otpSend">${esc(t('sendOtp'))}</button></form>`;
+  const emailForm = `<form id="authForm" novalidate>
       <label class="field">${esc(t('email'))}<input id="aEmail" type="email" inputmode="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="120"></label>
       <label class="field">${esc(t('password'))}<input id="aPass" type="password" autocomplete="current-password" maxlength="100"></label>
       <button class="btn btn-primary btn-lg" data-act="signIn">${esc(t('signIn'))}</button>
-      <div class="actions fill"><button type="button" class="btn" data-act="signUp">${esc(t('createAccount'))}</button><button type="button" class="btn" data-act="forgot">${esc(t('forgot'))}</button></div>
-    </form></div>`;
+      <div class="actions fill"><button type="button" class="btn" data-act="signUp">${esc(t('createAccount'))}</button><button type="button" class="btn" data-act="forgot">${esc(t('forgot'))}</button></div></form>`;
+  return `<div class="card auth"><p class="note">${esc(t('syncIntro'))}</p>
+    <button class="btn btn-lg gbtn" data-act="authGoogle">${G_LOGO}${esc(t('withGoogle'))}</button>
+    <div class="or"><span>${esc(t('or'))}</span></div>
+    ${phone ? `<div class="seg" role="group"><button data-act="authTab" data-v="phone" class="${tab === 'phone' ? 'on' : ''}">${ic('phone')}${esc(t('mobile'))}</button><button data-act="authTab" data-v="email" class="${tab === 'email' ? 'on' : ''}">${esc(t('email'))}</button></div>` : ''}
+    ${tab === 'phone' ? phoneForm : emailForm}</div>
+    <p class="note">${esc(t('sameMethod'))}</p>`;
 };
-async function authGo(kind) {
+let authBusy = false;
+async function authRun(fn) {
+  if (authBusy) return; authBusy = true;
+  try { await fn(); }
+  catch (e) { console.error(e); const m = Sync.authMsg(e); if (m) notify(t(m), 'error'); }
+  finally { authBusy = false; }
+}
+function authEmail(kind) {
   const email = $('#aEmail').value.trim(), pw = $('#aPass').value;
   if (!email) { notify(t('authBad'), 'error'); return $('#aEmail').focus(); }
   if (pw.length < 6) { notify(t('authWeak'), 'error'); return $('#aPass').focus(); }
-  try { await Sync.sign(kind, email, pw); document.activeElement?.blur(); render(); }
-  catch (e) { notify(t(Sync.authMsg(e)), 'error'); }
+  return authRun(() => Sync[kind](email, pw));
 }
 
 SUBS.accounts = () => {
@@ -604,16 +626,41 @@ function billText(b, from, to) {
     `${t('litres')}: ${qtyf(b.litres)}`, `${t('milkAmt')}: ${money(b.milkAmt)}`, `${t('opening')}: ${money(b.opening)}`, b.bonus ? `${t('bonus')}: ${money(b.bonus)}` : '',
     `${t('deductions')}: ${money(b.ded)}`, `${t('paid')}: ${money(b.paid)}`, `*${t('netPayable')}: ${money(b.net)}*`].filter(Boolean).join('\n');
 }
+/** Farmer bill in muster layout: one row per date, morning and evening side by side. */
 function billHtml(b, from, to) {
-  return `<div class="billdoc"><h3>${esc(db.settings.dairyName || t('app'))}</h3>
-    <div class="meta"><span><b class="ink">${esc(b.f.name)}</b> (${esc(b.f.code)})${b.f.village ? ' · ' + esc(b.f.village) : ''}</span><span>${esc(fday(from))} – ${esc(fdate(to))}</span></div>
-    ${b.pm.length ? `<div class="tablewrap"><table><thead><tr><th>${esc(t('date'))}</th><th></th><th class="r">${esc(t('litres'))}</th><th class="r">${esc(t('fat'))}</th><th class="r">${esc(t('snf'))}</th><th class="r">${esc(t('rate'))}</th><th class="r">${esc(t('amount'))}</th></tr></thead>
-      <tbody>${b.pm.map(m => `<tr><td>${esc(fday(m.date))}</td><td>${esc(sessName(m.session))}</td><td class="r">${qtyf(m.qty)}</td><td class="r">${esc(m.fat || '–')}</td><td class="r">${esc(m.snf || '–')}</td><td class="r">${r2(m.rate).toFixed(2)}</td><td class="r">${r2(m.amount).toFixed(2)}</td></tr>`).join('')}
-      <tr class="sum"><td>${esc(t('total'))}</td><td></td><td class="r">${qtyf(b.litres)}</td><td></td><td></td><td></td><td class="r">${r2(b.milkAmt).toFixed(2)}</td></tr></tbody></table></div>` : ''}
-    ${b.pt.length ? `<table class="gap"><tbody>${b.pt.map(x => `<tr><td>${esc(fday(x.date))}</td><td>${esc([t('s_' + x.type), x.note].filter(Boolean).join(' · '))}</td><td class="r">${x.type === 'bonus' ? '+' : '−'}${r2(x.amount).toFixed(2)}</td></tr>`).join('')}</tbody></table>` : ''}
-    <dl class="kv"><dt>${esc(t('opening'))}</dt><dd>${money(b.opening)}</dd><dt>${esc(t('milkAmt'))}</dt><dd>${money(b.milkAmt)}</dd>
-      ${b.bonus ? `<dt>${esc(t('bonus'))}</dt><dd>${money(b.bonus)}</dd>` : ''}<dt>${esc(t('deductions'))}</dt><dd>${minus(b.ded)}</dd><dt>${esc(t('paid'))}</dt><dd>${minus(b.paid)}</dd>
-      <dt class="tot">${esc(t('netPayable'))}</dt><dd class="tot">${money(b.net)}</dd></dl></div>`;
+  const days = {};
+  for (const m of b.pm) { const d = (days[m.date] = days[m.date] || {}); (d[m.session] = d[m.session] || []).push(m); }
+  const span = Math.round((toDate(to) - toDate(from)) / 864e5) + 1;
+  const dates = span > 0 && span <= 31 ? Array.from({ length: span }, (_, i) => addDays(from, i)) : Object.keys(days).sort();
+  const wavg = (list, k) => { const r = list.filter(m => num(m[k]) > 0), w = sum(r, 'qty'); return w ? r.reduce((a, m) => a + num(m[k]) * num(m.qty), 0) / w : 0; };
+  const f1 = v => v ? v.toFixed(1) : '', f2 = v => v ? r2(v).toFixed(2) : '';
+  const cells = list => {
+    if (!list || !list.length) return '<td></td><td></td><td></td><td></td><td class="e"></td>';
+    const q = sum(list, 'qty'), a = sum(list, 'amount');
+    return `<td>${qtyf(q)}</td><td>${f1(wavg(list, 'fat'))}</td><td>${f1(wavg(list, 'snf'))}</td><td>${f2(q ? a / q : 0)}</td><td class="e">${f2(a)}</td>`;
+  };
+  const head = `<th>${esc(t('litres'))}</th><th>${esc(t('fat'))}</th><th>${esc(t('snf'))}</th><th>${esc(t('rate'))}</th><th class="e">${esc(t('amount'))}</th>`;
+  const f = b.f;
+  return `<div class="billdoc bill">
+    <div class="bill-head"><div><h3>${esc(db.settings.dairyName || t('app'))}</h3><span>${esc(t('milkBill'))}</span></div>
+      <div class="r"><b>${esc(fday(from))} – ${esc(fdate(to))}</b><span>${esc(t('billDate'))}: ${esc(fdate(today()))}</span></div></div>
+    <div class="bill-party"><span class="lbl">${esc(t('farmer'))}</span><b>${esc(f.code)} · ${esc(f.name)}</b>
+      <span>${esc([f.village, f.phone, t(f.type || 'cow')].filter(Boolean).join(' · '))}</span></div>
+    <div class="tablewrap"><table class="muster">
+      <thead><tr><th rowspan="2" class="d">${esc(t('date'))}</th><th colspan="5">${esc(t('morning'))}</th><th colspan="5">${esc(t('evening'))}</th></tr><tr>${head}${head}</tr></thead>
+      <tbody>${dates.map(d => `<tr><td class="d">${esc(fday(d))}</td>${cells(days[d]?.M)}${cells(days[d]?.E)}</tr>`).join('')}</tbody>
+      <tfoot><tr><td class="d">${esc(t('total'))}</td>${cells(b.pm.filter(m => m.session === 'M'))}${cells(b.pm.filter(m => m.session === 'E'))}</tr></tfoot></table></div>
+    <div class="bill-foot">
+      <div>${b.pt.length ? `<table class="ded"><thead><tr><th>${esc(t('date'))}</th><th>${esc(t('note'))}</th><th class="r">${esc(t('amount'))}</th></tr></thead>
+        <tbody>${b.pt.map(x => `<tr><td class="nw">${esc(fday(x.date))}</td><td>${esc([t('s_' + x.type), x.note].filter(Boolean).join(' · '))}</td><td class="r">${x.type === 'bonus' ? '+' : '−'}${r2(x.amount).toFixed(2)}</td></tr>`).join('')}</tbody></table>` : ''}</div>
+      <dl class="kv"><dt>${esc(t('totalLitres'))}</dt><dd>${qtyf(b.litres)} L</dd>
+        <dt>${esc(t('milkAmt'))}</dt><dd>${money(b.milkAmt)}</dd>
+        ${b.bonus ? `<dt>${esc(t('bonus'))}</dt><dd>${money(b.bonus)}</dd>` : ''}
+        <dt>${esc(t('opening'))}</dt><dd>${money(b.opening)}</dd>
+        <dt>${esc(t('deductions'))}</dt><dd>${minus(b.ded)}</dd><dt>${esc(t('paid'))}</dt><dd>${minus(b.paid)}</dd>
+        <dt class="tot">${esc(t(b.net < 0 ? 'farmerOwes' : 'netPayable'))}</dt><dd class="tot">${money(Math.abs(b.net))}</dd></dl>
+    </div>
+    <div class="bill-sign"><span>${esc(t('farmerSign'))}</span><span>${esc(t('dairySign'))}</span></div></div>`;
 }
 
 /* ---------- record forms (farmer, txn, expense, sale) ---------- */
@@ -722,13 +769,26 @@ const ACT = {
       <tbody>${bills.map(b => `<tr><td>${esc(b.f.code)}</td><td>${esc(b.f.name)}</td><td class="r">${qtyf(b.litres)}</td><td class="r">${n(b.milkAmt)}</td><td class="r">${n(b.bonus)}</td><td class="r">${n(b.ded)}</td><td class="r">${n(b.paid)}</td><td class="r"><b>${n(b.net)}</b></td><td class="sign"></td></tr>`).join('')}
       <tr class="sum"><td>${esc(t('total'))}</td><td></td><td class="r">${qtyf(sum(bills, 'litres'))}</td><td class="r">${n(sum(bills, 'milkAmt'))}</td><td class="r">${n(sum(bills, 'bonus'))}</td><td class="r">${n(sum(bills, 'ded'))}</td><td class="r">${n(sum(bills, 'paid'))}</td><td class="r">${n(sum(bills, 'net'))}</td><td></td></tr></tbody></table></div>`);
   },
-  signIn: () => authGo('signInWithPassword'),
-  signUp: () => authGo('signUp'),
-  forgot: async () => {
+  signIn: () => authEmail('emailIn'),
+  signUp: () => authEmail('emailUp'),
+  forgot: () => {
     const email = $('#aEmail').value.trim();
     if (!email) { notify(t('authBad'), 'error'); return $('#aEmail').focus(); }
-    try { await Sync.sendReset(email); notify(t('resetSent')); } catch (e) { notify(t(Sync.authMsg(e)), 'error'); }
+    return authRun(async () => { await Sync.sendReset(email); notify(t('resetSent')); });
   },
+  authTab: d => { ui.authTab = d.v; ui.otpFor = ''; render(); },
+  authGoogle: () => authRun(() => Sync.google()),
+  otpSend: () => {
+    const n = $('#aPhone').value.replace(/\D/g, '');
+    if (n.length !== 10) { notify(t('phoneBad'), 'error'); return $('#aPhone').focus(); }
+    return authRun(async () => { await Sync.phoneSend('+91' + n); ui.otpFor = '+91 ' + n; render(); $('#aOtp')?.focus(); });
+  },
+  otpVerify: () => {
+    const c = $('#aOtp').value.trim();
+    if (c.length < 4) { notify(t('otpBad'), 'error'); return $('#aOtp').focus(); }
+    return authRun(async () => { await Sync.phoneVerify(c); ui.otpFor = ''; });
+  },
+  otpBack: () => { ui.otpFor = ''; render(); },
   signOut: async () => { if (await ask({ title: t('signOut'), text: t('signOutConfirm'), ok: t('signOut') })) { Sync.signOut(); render(); } },
   syncNow: () => Sync.run(true),
   picker: () => {
@@ -879,7 +939,7 @@ document.addEventListener('click', e => {
   const fn = ACT[el.dataset.act];
   if (fn) Promise.resolve(fn(el.dataset, el)).catch(err => { console.error(err); notify(t('errorGeneric'), 'error'); });
 });
-document.addEventListener('submit', e => { e.preventDefault(); if (e.target.id === 'recForm') submitForm(e.target); else if (e.target.id === 'authForm') ACT.signIn(); });
+document.addEventListener('submit', e => { e.preventDefault(); if (e.target.id === 'recForm') submitForm(e.target); else if (e.target.id === 'authForm') ACT.signIn(); else if (e.target.id === 'phoneForm') ACT.otpSend(); else if (e.target.id === 'otpForm') ACT.otpVerify(); });
 document.addEventListener('input', e => {
   const id = e.target.id;
   if (id === 'eCode') {

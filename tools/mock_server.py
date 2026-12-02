@@ -9,7 +9,9 @@ USERS = {}      # email -> {pw, uid}
 TOKENS = {}     # token -> uid
 DATA = {}       # tree
 FAIL = {'patch': 0}
-CONFIG = "const SYNC_CONFIG = { apiKey: 'test', databaseURL: '/mock/db', authURL: '/mock/auth', tokenURL: '/mock/token' };\n"
+CONFIG = ("const SYNC_CONFIG = { apiKey: 'test-key', authDomain: 'localhost', projectId: 'milk-register-c689aa', appId: 'test', "
+          "databaseURL: 'http://127.0.0.1:9000', dbQuery: 'ns=milk-register-c689aa-default-rtdb&', emulator: 'http://127.0.0.1:9099', phone: true };\n")
+EMU = "http://127.0.0.1:9099 http://127.0.0.1:9000 http://localhost:9099"
 
 def prune(node):
     if isinstance(node, dict):
@@ -52,6 +54,10 @@ class H(SimpleHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path)
         if u.path == '/sync-config.js': return self.send(200, CONFIG, 'text/javascript')
+        if u.path in ('/', '/index.html'):   # let the page talk to the local emulators
+            html = open(os.path.join(self.directory, 'index.html'), encoding='utf-8').read()
+            html = html.replace("connect-src 'self'", "connect-src 'self' " + EMU).replace("frame-src ", "frame-src " + EMU + " ")
+            return self.send(200, html, 'text/html; charset=utf-8')
         if u.path == '/sw.js': return self.send(404, 'no service worker in tests', 'text/plain')   # it would cache the mock API
         if u.path == '/mock/dump': return self.send(200, DATA)
         if u.path == '/mock/fail': FAIL['patch'] = int(parse_qs(u.query).get('n', ['1'])[0]); return self.send(200, FAIL)
