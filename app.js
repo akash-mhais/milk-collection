@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '4.4.0';
+const APP_VERSION = '4.5.0';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -236,6 +236,17 @@ function portalCard(f) {
       <button class="btn btn-sm" data-act="portalPin" data-id="${f.id}">${ic('refresh-cw')}${esc(t('newPin'))}</button>
       <button class="btn btn-sm btn-danger" data-act="portalOff" data-id="${f.id}">${esc(t('turnOff'))}</button></div></div>`;
 }
+async function logoFrom(input) {
+  const file = input.files[0]; input.value = '';
+  if (!file) return;
+  try {
+    const bmp = await createImageBitmap(file), S = 256, c = document.createElement('canvas'), k = Math.min(S / bmp.width, S / bmp.height);
+    c.width = c.height = S;
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, S, S);   // whole logo, centred on white
+    x.drawImage(bmp, (S - bmp.width * k) / 2, (S - bmp.height * k) / 2, bmp.width * k, bmp.height * k);
+    db.settings.logo = c.toDataURL('image/jpeg', 0.86); save(); notify(t('saved'));
+  } catch (e) { console.error(e); notify(t('errorGeneric'), 'error'); }
+}
 async function photoFrom(input) {
   const file = input.files[0]; input.value = '';
   const hidden = $('#recForm input[name=photo]');
@@ -310,15 +321,33 @@ function picPen(x) {
     x.fillText(s, xp, yp);
   };
 }
-function picHeader(x, pen, W, title, right, rightSub) {
+const hasLogo = () => /^data:image\//.test(db.settings.logo || '');
+const brandMark = () => hasLogo() ? `<img src="${esc(db.settings.logo)}" alt="">` : ic('droplet');
+let logoImg = null, logoSrc = '';
+/** The dairy's logo as a loaded picture, or null when none is set. */
+function loadLogo() {
+  const src = db.settings.logo || '';
+  if (!hasLogo()) return Promise.resolve(null);
+  if (logoImg && logoSrc === src) return Promise.resolve(logoImg);
+  return new Promise(res => { const im = new Image(); im.onload = () => { logoImg = im; logoSrc = src; res(im); }; im.onerror = () => res(null); im.src = src; });
+}
+/** Dark band across the top of a receipt: logo, dairy name, what the receipt is, and the date on the right. */
+function picHeader(x, pen, W, title, right, rightSub, logo) {
   x.fillStyle = PIC.navy; x.fillRect(0, 0, W, 132);
-  pen(db.settings.dairyName || t('app'), 40, 54, 40, { w: 700, color: '#fff', max: W - 420 });
-  pen(title, 40, 98, 22, { color: 'rgba(255,255,255,.75)' });
-  pen(right, W - 40, 54, 26, { w: 650, color: '#fff', align: 'right' });
+  let left = 40;
+  if (logo) {
+    x.save(); x.beginPath(); x.roundRect(40, 22, 88, 88, 18); x.fillStyle = '#fff'; x.fill(); x.clip();
+    x.drawImage(logo, 40, 22, 88, 88); x.restore();
+    left = 146;
+  }
+  const rightW = right ? 330 : 0;
+  pen(db.settings.dairyName || t('app'), left, 54, W < 800 ? 34 : 40, { w: 700, color: '#fff', max: W - left - rightW - 30 });
+  pen(title, left, 98, 22, { color: 'rgba(255,255,255,.75)', max: W - left - rightW - 30 });
+  if (right) pen(right, W - 40, 54, 26, { w: 650, color: '#fff', align: 'right' });
   if (rightSub) pen(rightSub, W - 40, 98, 20, { color: 'rgba(255,255,255,.75)', align: 'right' });
 }
 /** Farmer bill as a picture: dates down the side, morning and evening side by side, then the money summary. */
-function billCanvas(b, from, to) {
+function billCanvas(b, from, to, logo) {
   const W = 1080, P = 40, f = b.f, days = {};
   for (const m of b.pm) { const d = (days[m.date] = days[m.date] || {}); (d[m.session] = d[m.session] || []).push(m); }
   const span = Math.round((toDate(to) - toDate(from)) / 864e5) + 1;
@@ -333,7 +362,7 @@ function billCanvas(b, from, to) {
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const x = c.getContext('2d'), pen = picPen(x);
   x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
-  picHeader(x, pen, W, t('milkBill'), `${fday(from)} – ${fdate(to)}`, `${t('billDate')}: ${fdate(today())}`);
+  picHeader(x, pen, W, t('milkBill'), `${fday(from)} – ${fdate(to)}`, `${t('billDate')}: ${fdate(today())}`, logo);
   pen(`${f.code} · ${f.name}`, P, 178, 32, { w: 700, max: W - 2 * P });
   pen([f.village, f.phone, t(f.type || 'cow')].filter(Boolean).join(' · '), P, 216, 21, { color: PIC.muted });
   // table
@@ -366,25 +395,24 @@ function billCanvas(b, from, to) {
     for (const [k, v] of dueRows) { pen(k, P + 24, y + 20, 22, { color: PIC.warn, w: 600 }); pen(v, W - P - 24, y + 20, 24, { w: 700, color: PIC.warn, align: 'right' }); y += 40; }
     y += 24;
   }
-  pen(db.settings.dairyName || t('app'), W / 2, H - 34, 18, { color: PIC.muted, align: 'center' });
+  pen(db.settings.receiptLine || db.settings.dairyName || t('app'), W / 2, H - 34, 18, { color: PIC.muted, align: 'center', max: W - 2 * P });
   return c;
 }
 /** One milk entry as a small receipt picture. */
-function slipCanvas(m) {
+function slipCanvas(m, logo) {
   const W = 720, P = 40, f = farmerById(m.farmer), rows = [[t('litres'), qtyf(m.qty) + ' L'], m.fat ? [t('fat'), m.fat] : null, m.clr ? [t('clr'), m.clr] : null, m.snf ? [t('snf'), m.snf] : null, [t('rate'), money(m.rate)]].filter(Boolean);
-  const H = 250 + rows.length * 54 + 150;
+  const H = 250 + rows.length * 54 + 150 + (db.settings.receiptLine ? 34 : 0);
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const x = c.getContext('2d'), pen = picPen(x);
   x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
-  x.fillStyle = PIC.navy; x.fillRect(0, 0, W, 132);
-  pen(db.settings.dairyName || t('app'), P, 54, 36, { w: 700, color: '#fff', max: W - 2 * P });
-  pen(`${fdate(m.date)} · ${sessName(m.session)}`, P, 98, 22, { color: 'rgba(255,255,255,.78)' });
+  picHeader(x, pen, W, `${fdate(m.date)} · ${sessName(m.session)}`, '', '', logo);
   pen(f ? `${f.code} · ${f.name}` : '', P, 180, 30, { w: 700, max: W - 2 * P });
   pen(f ? [f.village, t(f.type || 'cow')].filter(Boolean).join(' · ') : '', P, 216, 20, { color: PIC.muted });
   let y = 250;
   for (const [k, v] of rows) { x.fillStyle = PIC.line; x.fillRect(P, y, W - 2 * P, 1.5); pen(k, P + 4, y + 28, 24, { color: PIC.muted }); pen(v, W - P - 4, y + 28, 26, { w: 700, align: 'right' }); y += 54; }
   y += 10; x.fillStyle = PIC.posSoft; x.beginPath(); x.roundRect(P, y, W - 2 * P, 88, 18); x.fill();
   pen(t('amount'), P + 24, y + 44, 26, { w: 700, color: PIC.pos }); pen(money(m.amount), W - P - 24, y + 44, 42, { w: 800, color: PIC.pos, align: 'right' });
+  if (db.settings.receiptLine) pen(db.settings.receiptLine, W / 2, H - 30, 18, { color: PIC.muted, align: 'center', max: W - 2 * P });
   return c;
 }
 /** Send a picture through the phone's share sheet (WhatsApp, etc.). Where a browser cannot share files, save it and open the chat. */
@@ -400,7 +428,7 @@ async function sharePicture(canvas, name, phone, text) {
   if (phone) whatsapp(phone, text);
 }
 const safeName = s => String(s || '').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 40) || 'farmer';
-const shareBill = (f, from, to) => { const b = billFor(f, from, to); return sharePicture(billCanvas(b, from, to), `bill-${safeName(f.name)}-${from}.png`, f.phone, `${head()}\n${t('bill')}: ${fday(from)} – ${fdate(to)}`.trim()); };
+const shareBill = async (f, from, to) => { const b = billFor(f, from, to); return sharePicture(billCanvas(b, from, to, await loadLogo()), `bill-${safeName(f.name)}-${from}.png`, f.phone, `${head()}\n${t('bill')}: ${fday(from)} – ${fdate(to)}`.trim()); };
 
 /* ---------- Bluetooth receipt printer (plain-text ESC/POS; not tested on every printer) ---------- */
 let btChar = null;
@@ -1041,7 +1069,12 @@ SUBS.backup = () => `<div class="card">
     <div class="actions"><button class="btn btn-primary" data-act="backup">${ic('download')}${esc(t('downloadBackup'))}</button><button class="btn" data-act="restore">${ic('upload')}${esc(t('restoreBackup'))}</button></div></div>${demoCard()}`;
 
 SUBS.settings = () => { const s = db.settings; return `<div class="card">
+    <div class="lab"><span>${esc(t('dairyLogo'))}</span><div class="photo-row"><span class="logo big${hasLogo() ? ' pic' : ''}">${brandMark()}</span>
+      <button type="button" class="btn btn-sm" data-act="logoPick">${ic('upload')}${esc(t(hasLogo() ? 'changeLogo' : 'addLogo'))}</button>
+      ${hasLogo() ? `<button type="button" class="btn btn-sm btn-danger" data-act="logoClear" aria-label="${esc(t('removePhoto'))}">${ic('trash-2')}</button>` : ''}</div></div>
     <label class="field">${esc(t('dairyName'))}<input id="sName" value="${esc(s.dairyName)}" maxlength="60" autocomplete="organization"></label>
+    <label class="field">${esc(t('receiptLine'))}<input id="sLine" value="${esc(s.receiptLine || '')}" maxlength="70" autocomplete="off"></label>
+    <p class="note">${esc(t('logoNote'))}</p>
     <div class="row2">
       <label>${esc(t('language'))}<select id="sLang">${Object.keys(I18N).map(k => `<option value="${k}"${s.lang === k ? ' selected' : ''}>${esc(I18N[k]._name)}</option>`).join('')}</select></label>
       <label>${esc(t('billCycle'))}<select id="sCycle">${[[10, 'days10'], [15, 'days15'], [30, 'monthly']].map(([v, l]) => `<option value="${v}"${+s.billDays === v ? ' selected' : ''}>${esc(t(l))}</option>`).join('')}</select></label>
@@ -1124,7 +1157,7 @@ function billHtml(b, from, to) {
   const head = `<th>${esc(t('litres'))}</th><th>${esc(t('fat'))}</th><th>${esc(t('snf'))}</th><th>${esc(t('rate'))}</th><th class="e">${esc(t('amount'))}</th>`;
   const f = b.f;
   return `<div class="billdoc bill">
-    <div class="bill-head"><div><h3>${esc(db.settings.dairyName || t('app'))}</h3><span>${esc(t('milkBill'))}</span></div>
+    <div class="bill-head"><div class="bill-brand">${hasLogo() ? `<img src="${esc(db.settings.logo)}" alt="">` : ''}<div><h3>${esc(db.settings.dairyName || t('app'))}</h3><span>${esc(db.settings.receiptLine || t('milkBill'))}</span></div></div>
       <div class="r"><b>${esc(fday(from))} – ${esc(fdate(to))}</b><span>${esc(t('billDate'))}: ${esc(fdate(today()))}</span></div></div>
     <div class="bill-party"><span class="lbl">${esc(t('farmer'))}</span><b>${esc(f.code)} · ${esc(f.name)}</b>
       <span>${esc([f.village, f.phone, t(f.type || 'cow')].filter(Boolean).join(' · '))}</span></div>
@@ -1283,6 +1316,8 @@ const ACT = {
   editFarmer: d => openForm('farmer', farmerById(d.id)),
   passbook: d => { ui.tab = 'farmers'; ui.farmer = d.id; ui.fTab = 'milk'; ui.fp = 'thisCycle'; render(); window.scrollTo(0, 0); },
   photoPick: () => $('#photoFile').click(),
+  logoPick: () => $('#logoFile').click(),
+  logoClear: () => { delete db.settings.logo; save(); },
   photoClear: () => { const h = $('#recForm input[name=photo]'); if (h) { h.value = ''; $('#phPrev').innerHTML = avatar({ name: $('#recForm').elements.name.value }); } },
   portalOn: d => { farmerById(d.id).portal = { token: randHex(16), pin: randPin() }; save(); Sync.run(false); },
   portalPin: d => { farmerById(d.id).portal.pin = randPin(); save(); Sync.run(false); },
@@ -1337,7 +1372,7 @@ const ACT = {
     const m = db.milk.find(x => x.id === ui.lastSlip); if (!m) return;
     const phone = farmerById(m.farmer)?.phone;
     if (db.settings.slipVia === 'sms') location.href = 'sms:' + String(phone || '').replace(/[^\d+]/g, '') + '?body=' + encodeURIComponent(slipText(m).replace(/\*/g, ''));
-    else return sharePicture(slipCanvas(m), `slip-${safeName(farmerById(m.farmer)?.name)}-${m.date}.png`, phone, slipText(m));
+    else return loadLogo().then(logo => sharePicture(slipCanvas(m, logo), `slip-${safeName(farmerById(m.farmer)?.name)}-${m.date}.png`, phone, slipText(m)));
   },
   viewBill: d => {
     const b = billFor(farmerById(d.id), ui.billFrom, ui.billTo);
@@ -1367,7 +1402,7 @@ const ACT = {
   restore: () => $('#restoreFile').click(),
   saveSettings: () => {
     const s = db.settings;
-    s.dairyName = $('#sName').value.trim(); s.lang = $('#sLang').value; s.billDays = +$('#sCycle').value; s.theme = $('#sTheme').value; s.slipVia = $('#sVia').value; s.quality = $('#sQual').value;
+    s.dairyName = $('#sName').value.trim(); s.receiptLine = $('#sLine').value.trim(); s.lang = $('#sLang').value; s.billDays = +$('#sCycle').value; s.theme = $('#sTheme').value; s.slipVia = $('#sVia').value; s.quality = $('#sQual').value;
     ui.billFrom = ''; save(); notify(t('settingsSaved'));
   },
   saveRates: () => {
@@ -1559,6 +1594,7 @@ document.addEventListener('change', e => {
   else if (e.target.matches('.cut')) setCut(e.target.dataset.kind, e.target.dataset.cut, num(v));
   else if (id === 'restoreFile') restoreFrom(e.target);
   else if (id === 'photoFile') photoFrom(e.target);
+  else if (id === 'logoFile') logoFrom(e.target);
 });
 // On the entry form, Enter moves to the next field and saves from the rate field.
 document.addEventListener('keydown', e => {
@@ -1594,14 +1630,14 @@ function render() {
   document.documentElement.lang = db.settings.lang;
   const name = db.settings.dairyName || t('app');
   document.title = name;
-  $('#logo').innerHTML = ic('droplet');
+  $('#logo').innerHTML = brandMark(); $('#logo').classList.toggle('pic', hasLogo());
   const dark = applyTheme();
   $('#themeBtn').innerHTML = ic(dark ? 'sun' : 'moon');
   $('#lockBtn').hidden = !lockCfg().owner; $('#lockBtn').innerHTML = ic('lock');
   Sync.paint(true);
   $('#title').textContent = ui.tab === 'home' ? name : pageTitle() || t(ui.tab);
   $('#sub').textContent = fdate(today());
-  $('#nav').innerHTML = `<div class="brand"><span class="logo">${ic('droplet')}</span><b>${esc(name)}</b></div>` +
+  $('#nav').innerHTML = `<div class="brand"><span class="logo${hasLogo() ? ' pic' : ''}">${brandMark()}</span><b>${esc(name)}</b></div>` +
     TABS.filter(([k]) => !isStaff() || STAFF_TABS.includes(k)).map(([k, icon]) => `<button data-act="tab" data-v="${k}" class="t-${k}${ui.tab === k && !(k === 'more' && pageId()) ? ' on' : ''}"${ui.tab === k ? ' aria-current="page"' : ''}>${ic(icon)}<span>${esc(t(k))}</span></button>`).join('') +
     (isStaff() ? '' : [...new Set(PAGES.map(p => p[3]))].map(g => `<div class="side grp">${esc(t(g))}</div>` + PAGES.filter(p => p[3] === g).map(p => pageBtn(p, 'side')).join('')).join(''));
   $('#view').innerHTML = VIEWS[ui.tab]();
