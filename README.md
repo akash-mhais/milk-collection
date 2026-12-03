@@ -11,7 +11,7 @@ A milk collection register for small dairies and collection centres. It runs in 
 - Farmer photo, and a separate farmer page where each farmer logs in to see only their own records
 - Farmer profile: search by name, ID or mobile; milk entries, quality averages, account, past bills and bank details
 - Bills for 10-day, 15-day or monthly cycles: milk amount minus advances, deductions and payments
-- WhatsApp slips, bills and statements
+- Slips and bills shared on WhatsApp as receipt pictures
 - Fat × SNF rate chart filled from a base rate, with any single rate editable
 - Rate table by fat, per-litre bonus, feed and product sales deducted from bills
 - Shift report, payment register, UPI payment link, SMS or WhatsApp slips
@@ -34,7 +34,7 @@ Upload the whole folder, unchanged, to any static host that serves over HTTPS (N
 
 The live copy at https://akash-mhais.github.io/milk-collection/ is served from the `gh-pages` branch: push every change to both `main` and `gh-pages`.
 
-After changing any file, bump `CACHE` in `sw.js` (for example `milk-collection-v19`) so installed phones pick up the new version.
+After changing any file, bump `CACHE` in `sw.js` (for example `milk-collection-v20`) so installed phones pick up the new version.
 
 ## Where the data lives
 

@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '4.3.0';
+const APP_VERSION = '4.4.0';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -100,20 +100,35 @@ function tableRate(text, fat) {
 /* Farmer account entries and what they do to the amount payable:
    payment, deduction, feed, advcut (advance recovered from a bill) reduce it; bonus adds to it;
    advance (cash given) does not touch it. An advance is tracked on its own and recovered by advcut entries, bill by bill. */
-const tsum = arr => r2(arr.reduce((a, x) => a + (x.type === 'bonus' ? -1 : x.type === 'advance' ? 0 : 1) * num(x.amount), 0));
-/** Advance a farmer still has to return (optionally as it stood at the end of a date). */
-const advLeft = (fid, upto) => { const ok = t => x => x.farmer === fid && x.type === t && (!upto || x.date <= upto); return r2(sum(db.txns.filter(ok('advance')), 'amount') - sum(db.txns.filter(ok('advcut')), 'amount')); };
-/** One-time change from the old model, where an advance was taken off the balance at once. Balances stay the same. */
+// "Given" entries (cash advance, feed) do not touch the payable amount. They build up a due that the owner
+// recovers bill by bill with the matching "cut" entry (advcut, feedcut), which does reduce the payable amount.
+const GIVEN = new Set(['advance', 'feed']);
+const DUES = { adv: ['advance', 'advcut', 'cut-'], feed: ['feed', 'feedcut', 'fcut-'] };
+const tsum = arr => r2(arr.reduce((a, x) => a + (x.type === 'bonus' ? -1 : GIVEN.has(x.type) ? 0 : 1) * num(x.amount), 0));
+/** What a farmer still has to return of an advance ('adv') or of feed taken ('feed'), optionally as at a date. */
+function dueLeft(kind, fid, upto) {
+  const [given, cutT] = DUES[kind], ok = t => x => x.farmer === fid && x.type === t && (!upto || x.date <= upto);
+  return r2(sum(db.txns.filter(ok(given)), 'amount') - sum(db.txns.filter(ok(cutT)), 'amount'));
+}
+const advLeft = (fid, upto) => dueLeft('adv', fid, upto);
+const feedLeft = (fid, upto) => dueLeft('feed', fid, upto);
+/** One-time conversions from older versions. Every farmer's payable balance stays exactly the same. */
 function migrateAdvances() {
-  if (db.settings.advModel >= 2) return false;
+  const v = +db.settings.advModel || 1;
+  if (v >= 3) return false;
   const add = [], has = id => db.txns.some(y => y.id === id);
-  for (const x of db.txns) {
-    if (x.loan) x.type = 'advcut';
-    else if (x.type === 'deduction' && x.item) x.type = 'feed';
-    else if (x.type === 'advance' && !has('cut-old-' + x.id)) add.push({ id: 'cut-old-' + x.id, date: x.date, farmer: x.farmer, type: 'advcut', amount: x.amount, note: '' });
+  if (v < 2) {   // advances used to come off the balance at once
+    for (const x of db.txns) {
+      if (x.loan) x.type = 'advcut';
+      else if (x.type === 'deduction' && x.item) x.type = 'feed';
+      else if (x.type === 'advance' && !has('cut-old-' + x.id)) add.push({ id: 'cut-old-' + x.id, date: x.date, farmer: x.farmer, type: 'advcut', amount: x.amount, note: '' });
+    }
+    for (const l of db.loans) if (!has('adv-' + l.id)) add.push({ id: 'adv-' + l.id, date: l.date, farmer: l.farmer, type: 'advance', amount: l.amount, note: l.note || '' });
+    db.loans = [];
   }
-  for (const l of db.loans) if (!has('adv-' + l.id)) add.push({ id: 'adv-' + l.id, date: l.date, farmer: l.farmer, type: 'advance', amount: l.amount, note: l.note || '' });
-  db.txns.push(...add); db.loans = []; db.settings.advModel = 2;
+  // feed used to come off the balance at once: record it as already recovered in full
+  for (const x of db.txns) if (x.type === 'feed' && !has('fcut-old-' + x.id)) add.push({ id: 'fcut-old-' + x.id, date: x.date, farmer: x.farmer, type: 'feedcut', amount: x.amount, note: '' });
+  db.txns.push(...add); db.settings.advModel = 3;
   return true;
 }
 /* Fat x SNF rate chart: rc.grid = { f0, s0, cells } with fat and SNF counted in tenths (3.5 -> 35). */
@@ -186,8 +201,8 @@ function billFor(f, from, to) {
   const opening = balance(f.id, from);
   const litres = sum(pm, 'qty'), milkAmt = sum(pm, 'amount');
   const of = k => sum(pt.filter(x => x.type === k), 'amount');
-  const ded = of('deduction'), feed = of('feed'), cut = of('advcut'), adv = of('advance'), paid = of('payment'), bonus = of('bonus');
-  return { f, pm, pt, opening, litres, milkAmt, ded, feed, cut, adv, paid, bonus, advLeft: advLeft(f.id, to), net: r2(opening + milkAmt + bonus - ded - feed - cut - paid) };
+  const ded = of('deduction'), feed = of('feed'), fcut = of('feedcut'), cut = of('advcut'), adv = of('advance'), paid = of('payment'), bonus = of('bonus');
+  return { f, pm, pt, opening, litres, milkAmt, ded, feed, fcut, cut, adv, paid, bonus, advLeft: advLeft(f.id, to), feedLeft: feedLeft(f.id, to), net: r2(opening + milkAmt + bonus - ded - fcut - cut - paid) };
 }
 /** Read-only copy of one farmer's last three months, published for the farmer page. */
 function portalPayload(f) {
@@ -195,13 +210,13 @@ function portalPayload(f) {
   const cycles = []; let p = cyclePeriod();
   for (let i = 0; i < 9; i++) {
     const b = billFor(f, p[0], p[1]);
-    if (b.pm.length || b.pt.length) cycles.push({ from: p[0], to: p[1], litres: b.litres, milk: b.milkAmt, bonus: b.bonus, ded: r2(b.ded + b.feed + b.cut), paid: b.paid, opening: b.opening, net: b.net });
+    if (b.pm.length || b.pt.length) cycles.push({ from: p[0], to: p[1], litres: b.litres, milk: b.milkAmt, bonus: b.bonus, ded: r2(b.ded + b.fcut + b.cut), paid: b.paid, opening: b.opening, net: b.net });
     p = cyclePeriod(toDate(addDays(p[0], -1)));
   }
   return {
     v: 1, dairy: db.settings.dairyName || '', lang: db.settings.lang, cycle: +db.settings.billDays,
     farmer: { code: f.code, name: f.name, village: f.village || '', type: f.type || 'cow', photo: f.photo || '' },
-    balance: balance(f.id), advance: advLeft(f.id),
+    balance: balance(f.id), advance: advLeft(f.id), feedDue: feedLeft(f.id),
     milk: db.milk.filter(mine).sort(byDate).map(m => ({ d: m.date, s: m.session, q: num(m.qty), f: m.fat || '', n: m.snf || '', r: num(m.rate), a: num(m.amount) })),
     txns: db.txns.filter(mine).sort(byDate).map(x => ({ d: x.date, t: x.type, a: num(x.amount), n: x.note || '' })),
     cycles
@@ -234,7 +249,7 @@ async function photoFrom(input) {
   } catch (e) { console.error(e); notify(t('errorGeneric'), 'error'); }
 }
 const billsFor = (from, to) => [...db.farmers].sort(codeSort).map(f => billFor(f, from, to))
-  .filter(b => b.pm.length || b.pt.length || Math.abs(b.opening) > 0.004 || b.advLeft > 0);
+  .filter(b => b.pm.length || b.pt.length || Math.abs(b.opening) > 0.004 || b.advLeft > 0 || b.feedLeft > 0);
 function filterFarmers(q) {
   const toks = String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
   const list = [...db.farmers].sort(codeSort).filter(f => {
@@ -282,6 +297,110 @@ const recLine = (kind, x) => kind === 'farmer' ? `${x.code} · ${x.name}`
     : kind === 'expense' ? `${fday(x.date)} · ${t('cat_' + x.category)} ${money(x.amount)}`
       : kind === 'sale' ? `${fday(x.date)} · ${x.buyer || ''} ${qtyf(x.qty)} L ${money(x.amount)}`
         : `${fday(x.date)} · ${x.item || x.note || ''} ${money(x.amount || 0)}`;
+
+/* ---------- receipt pictures for WhatsApp (drawn on a canvas, no outside library) ---------- */
+const PIC = { ink: '#10162a', muted: '#667089', line: '#d9dde8', soft: '#f1f3f8', navy: '#101a38', accent: '#2257e6', pos: '#0c7a54', posSoft: '#e2f5ed', warn: '#8f5200' };
+const picFont = (px, w = 500) => `${w} ${px}px Inter, "Noto Sans", "Noto Sans Devanagari", "Noto Sans Gujarati", system-ui, sans-serif`;
+/** Small helper bound to one canvas: text(str, xPos, yPos, size, options). */
+function picPen(x) {
+  return (str, xp, yp, px, { w = 500, color = PIC.ink, align = 'left', max } = {}) => {
+    x.font = picFont(px, w); x.fillStyle = color; x.textAlign = align; x.textBaseline = 'middle';
+    let s = String(str ?? '');
+    if (max) while (s.length > 1 && x.measureText(s).width > max) s = s.slice(0, -2) + '…';
+    x.fillText(s, xp, yp);
+  };
+}
+function picHeader(x, pen, W, title, right, rightSub) {
+  x.fillStyle = PIC.navy; x.fillRect(0, 0, W, 132);
+  pen(db.settings.dairyName || t('app'), 40, 54, 40, { w: 700, color: '#fff', max: W - 420 });
+  pen(title, 40, 98, 22, { color: 'rgba(255,255,255,.75)' });
+  pen(right, W - 40, 54, 26, { w: 650, color: '#fff', align: 'right' });
+  if (rightSub) pen(rightSub, W - 40, 98, 20, { color: 'rgba(255,255,255,.75)', align: 'right' });
+}
+/** Farmer bill as a picture: dates down the side, morning and evening side by side, then the money summary. */
+function billCanvas(b, from, to) {
+  const W = 1080, P = 40, f = b.f, days = {};
+  for (const m of b.pm) { const d = (days[m.date] = days[m.date] || {}); (d[m.session] = d[m.session] || []).push(m); }
+  const span = Math.round((toDate(to) - toDate(from)) / 864e5) + 1;
+  const dates = span > 0 && span <= 31 ? Array.from({ length: span }, (_, i) => addDays(from, i)) : Object.keys(days).sort();
+  const wavg = (list, k) => { const r = list.filter(m => num(m[k]) > 0), w = sum(r, 'qty'); return w ? (r.reduce((a, m) => a + num(m[k]) * num(m.qty), 0) / w).toFixed(1) : ''; };
+  const cells = list => { if (!list || !list.length) return ['', '', '', '', '']; const q = sum(list, 'qty'), a = sum(list, 'amount'); return [qtyf(q), wavg(list, 'fat'), wavg(list, 'snf'), q ? r2(a / q).toFixed(2) : '', r2(a).toFixed(2)]; };
+  const sumRows = [[t('totalLitres'), qtyf(b.litres) + ' L'], [t('milkAmt'), money(b.milkAmt)], b.bonus ? [t('bonus'), money(b.bonus)] : null, [t('opening'), money(b.opening)],
+    b.ded ? [t('s_deduction'), minus(b.ded)] : null, b.cut ? [t('s_advcut'), minus(b.cut)] : null, b.fcut ? [t('s_feedcut'), minus(b.fcut)] : null, [t('paid'), minus(b.paid)]].filter(Boolean);
+  const dueRows = [b.advLeft > 0 ? [t('advLeft'), money(b.advLeft)] : null, b.feedLeft > 0 ? [t('feedLeft'), money(b.feedLeft)] : null].filter(Boolean);
+  const RH = 38, tableTop = 252, tableH = (dates.length + 3) * RH, sumTop = tableTop + tableH + 30;
+  const H = sumTop + sumRows.length * 40 + 96 + (dueRows.length ? dueRows.length * 40 + 34 : 0) + 70;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d'), pen = picPen(x);
+  x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
+  picHeader(x, pen, W, t('milkBill'), `${fday(from)} – ${fdate(to)}`, `${t('billDate')}: ${fdate(today())}`);
+  pen(`${f.code} · ${f.name}`, P, 178, 32, { w: 700, max: W - 2 * P });
+  pen([f.village, f.phone, t(f.type || 'cow')].filter(Boolean).join(' · '), P, 216, 21, { color: PIC.muted });
+  // table
+  const dateW = 132, colW = (W - 2 * P - dateW) / 10, colX = i => P + dateW + i * colW;
+  x.fillStyle = PIC.soft; x.fillRect(P, tableTop, W - 2 * P, RH * 2);
+  pen(t('date'), P + 12, tableTop + RH, 19, { w: 700 });
+  pen(t('morning'), colX(0) + colW * 2.5, tableTop + RH / 2, 20, { w: 700, align: 'center' });
+  pen(t('evening'), colX(5) + colW * 2.5, tableTop + RH / 2, 20, { w: 700, align: 'center' });
+  const heads = [t('litres'), t('fat'), t('snf'), t('rate'), t('amount')];
+  for (let i = 0; i < 10; i++) pen(heads[i % 5], colX(i) + colW - 10, tableTop + RH * 1.5, 17, { w: 600, color: PIC.muted, align: 'right', max: colW - 12 });
+  const drawRow = (label, m, e, y, bold) => {
+    pen(label, P + 12, y, 20, { w: bold ? 700 : 500 });
+    [...m, ...e].forEach((v, i) => pen(v, colX(i) + colW - 10, y, 20, { w: bold || i % 5 === 4 ? 700 : 500, align: 'right' }));
+  };
+  dates.forEach((d, i) => { const y = tableTop + RH * (2 + i); if (i % 2) { x.fillStyle = '#fafbfd'; x.fillRect(P, y, W - 2 * P, RH); } drawRow(fday(d), cells(days[d]?.M), cells(days[d]?.E), y + RH / 2); });
+  const ty = tableTop + RH * (2 + dates.length);
+  x.fillStyle = PIC.soft; x.fillRect(P, ty, W - 2 * P, RH);
+  drawRow(t('total'), cells(b.pm.filter(m => m.session === 'M')), cells(b.pm.filter(m => m.session === 'E')), ty + RH / 2, true);
+  x.strokeStyle = PIC.line; x.lineWidth = 1.5; x.strokeRect(P, tableTop, W - 2 * P, tableH);
+  x.beginPath(); for (const xx of [P + dateW, colX(5)]) { x.moveTo(xx, tableTop); x.lineTo(xx, tableTop + tableH); } x.stroke();
+  // summary
+  let y = sumTop;
+  for (const [k, v] of sumRows) { pen(k, P + 8, y + 20, 23, { color: PIC.muted }); pen(v, W - P - 8, y + 20, 23, { w: 650, align: 'right' }); y += 40; }
+  y += 8; x.fillStyle = b.net < 0 ? '#fdebe9' : PIC.posSoft; x.beginPath(); x.roundRect(P, y, W - 2 * P, 76, 16); x.fill();
+  pen(t(b.net < 0 ? 'farmerOwes' : 'netPayable'), P + 24, y + 38, 26, { w: 700, color: b.net < 0 ? '#c5362c' : PIC.pos });
+  pen(money(Math.abs(b.net)), W - P - 24, y + 38, 38, { w: 800, color: b.net < 0 ? '#c5362c' : PIC.pos, align: 'right' });
+  y += 76 + 22;
+  if (dueRows.length) {
+    x.strokeStyle = PIC.line; x.beginPath(); x.roundRect(P, y, W - 2 * P, dueRows.length * 40 + 20, 14); x.stroke(); y += 10;
+    for (const [k, v] of dueRows) { pen(k, P + 24, y + 20, 22, { color: PIC.warn, w: 600 }); pen(v, W - P - 24, y + 20, 24, { w: 700, color: PIC.warn, align: 'right' }); y += 40; }
+    y += 24;
+  }
+  pen(db.settings.dairyName || t('app'), W / 2, H - 34, 18, { color: PIC.muted, align: 'center' });
+  return c;
+}
+/** One milk entry as a small receipt picture. */
+function slipCanvas(m) {
+  const W = 720, P = 40, f = farmerById(m.farmer), rows = [[t('litres'), qtyf(m.qty) + ' L'], m.fat ? [t('fat'), m.fat] : null, m.clr ? [t('clr'), m.clr] : null, m.snf ? [t('snf'), m.snf] : null, [t('rate'), money(m.rate)]].filter(Boolean);
+  const H = 250 + rows.length * 54 + 150;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d'), pen = picPen(x);
+  x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
+  x.fillStyle = PIC.navy; x.fillRect(0, 0, W, 132);
+  pen(db.settings.dairyName || t('app'), P, 54, 36, { w: 700, color: '#fff', max: W - 2 * P });
+  pen(`${fdate(m.date)} · ${sessName(m.session)}`, P, 98, 22, { color: 'rgba(255,255,255,.78)' });
+  pen(f ? `${f.code} · ${f.name}` : '', P, 180, 30, { w: 700, max: W - 2 * P });
+  pen(f ? [f.village, t(f.type || 'cow')].filter(Boolean).join(' · ') : '', P, 216, 20, { color: PIC.muted });
+  let y = 250;
+  for (const [k, v] of rows) { x.fillStyle = PIC.line; x.fillRect(P, y, W - 2 * P, 1.5); pen(k, P + 4, y + 28, 24, { color: PIC.muted }); pen(v, W - P - 4, y + 28, 26, { w: 700, align: 'right' }); y += 54; }
+  y += 10; x.fillStyle = PIC.posSoft; x.beginPath(); x.roundRect(P, y, W - 2 * P, 88, 18); x.fill();
+  pen(t('amount'), P + 24, y + 44, 26, { w: 700, color: PIC.pos }); pen(money(m.amount), W - P - 24, y + 44, 42, { w: 800, color: PIC.pos, align: 'right' });
+  return c;
+}
+/** Send a picture through the phone's share sheet (WhatsApp, etc.). Where a browser cannot share files, save it and open the chat. */
+async function sharePicture(canvas, name, phone, text) {
+  const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
+  const file = new File([blob], name, { type: 'image/png' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: name }); } catch (e) { if (e.name !== 'AbortError') { console.error(e); notify(t('errorGeneric'), 'error'); } }
+    return;
+  }
+  download(name, blob, 'image/png');
+  notify(t('picSaved'));
+  if (phone) whatsapp(phone, text);
+}
+const safeName = s => String(s || '').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 40) || 'farmer';
+const shareBill = (f, from, to) => { const b = billFor(f, from, to); return sharePicture(billCanvas(b, from, to), `bill-${safeName(f.name)}-${from}.png`, f.phone, `${head()}\n${t('bill')}: ${fday(from)} – ${fdate(to)}`.trim()); };
 
 /* ---------- Bluetooth receipt printer (plain-text ESC/POS; not tested on every printer) ---------- */
 let btChar = null;
@@ -557,12 +676,12 @@ function farmerProfile(f) {
         <div class="amt"><span class="num">${qtyf(m.qty)} L</span><small class="num">${money(m.amount)}</small></div></li>`).join('')}</ul>` : empty('milk', t('noEntries'))}</div>`;
   } else if (ui.fTab === 'account') {
     const tot = k => sum(ts.filter(x => k.includes(x.type)), 'amount');
-    body = `<div class="card metrics three">${metric(t('advLeft'), money(advLeft(f.id)))}${metric(t('s_feed'), money(tot(['feed'])))}${metric(t('paid'), money(tot(['payment'])))}</div>
+    body = `<div class="card metrics three">${metric(t('advLeft'), money(advLeft(f.id)))}${metric(t('feedLeft'), money(feedLeft(f.id)))}${metric(t('paid'), money(tot(['payment'])))}</div>
       <div class="toolbar"><button class="btn" data-act="addRec" data-kind="product" data-farmer="${f.id}">${ic('truck')}${esc(t('addProduct'))}</button>
         <button class="btn btn-primary" data-act="addRec" data-kind="txn" data-farmer="${f.id}">${ic('plus')}${esc(t('addTxn'))}</button></div>
       <div class="card flush">${ts.length ? `<ul class="list">${ts.map(x => `<li class="tap" data-act="editRec" data-kind="txn" data-id="${x.id}">
         <div class="grow"><b>${esc(t('s_' + x.type))}</b><small>${esc(fday(x.date))}${x.note ? ' · ' + esc(x.note) : ''}</small></div>
-        <div class="amt num${x.type === 'bonus' || x.type === 'advance' ? '' : ' neg'}">${x.type === 'bonus' ? '+' : x.type === 'advance' ? '' : '−'}${money(x.amount)}</div>${ic('chevron-right', 'chev')}</li>`).join('')}</ul>` : empty('hand-coins', t('noEntries'))}</div>`;
+        <div class="amt num${x.type === 'bonus' || GIVEN.has(x.type) ? '' : ' neg'}">${x.type === 'bonus' ? '+' : GIVEN.has(x.type) ? '' : '−'}${money(x.amount)}</div>${ic('chevron-right', 'chev')}</li>`).join('')}</ul>` : empty('hand-coins', t('noEntries'))}</div>`;
   } else if (ui.fTab === 'bills') {
     const rows = []; let p = cyclePeriod();
     for (let i = 0; i < 12; i++) { const b = billFor(f, p[0], p[1]); if (b.pm.length || b.pt.length) rows.push([p, b]); p = cyclePeriod(toDate(addDays(p[0], -1))); }
@@ -581,7 +700,8 @@ function farmerProfile(f) {
         <small><span class="num">#${esc(f.code)}</span>${esc([t(f.type || 'cow'), f.village, f.phone].filter(Boolean).map(x => ' · ' + x).join(''))}</small></div>
         ${f.status === 'inactive' ? `<span class="pill neg">${esc(t('st_inactive'))}</span>` : ''}</div>
       <div class="balance"><span class="lbl">${esc(t(bal < 0 ? 'farmerOwes' : 'payable'))}</span><b class="num${bal < 0 ? ' neg' : ''}">${money(Math.abs(bal))}</b>
-        ${advLeft(f.id) > 0 ? `<span class="small">${esc(t('advLeft'))}: <b class="num ink">${money(advLeft(f.id))}</b></span>` : ''}</div>
+        ${advLeft(f.id) > 0 ? `<span class="small">${esc(t('advLeft'))}: <b class="num ink">${money(advLeft(f.id))}</b></span>` : ''}
+        ${feedLeft(f.id) > 0 ? `<span class="small">${esc(t('feedLeft'))}: <b class="num ink">${money(feedLeft(f.id))}</b></span>` : ''}</div>
       <div class="actions top0"><button class="btn btn-sm btn-primary" data-act="pick" data-id="${f.id}">${ic('plus')}${esc(t('newEntry'))}</button>
         <button class="btn btn-sm" data-act="addRec" data-kind="txn" data-farmer="${f.id}">${ic('hand-coins')}${esc(t('addTxn'))}</button>
         <button class="btn btn-sm" data-act="addRec" data-kind="product" data-farmer="${f.id}">${ic('package')}${esc(t('s_feed'))}</button>
@@ -597,14 +717,23 @@ function farmerProfile(f) {
 }
 
 /** Set how much of a farmer's advance is cut from the bill period on screen. Zero removes the cut. */
-function setCut(fid, amt) {
-  const id = `cut-${fid}-${ui.billFrom}`, cur = db.txns.find(x => x.id === id), max = r2(advLeft(fid) + (cur ? num(cur.amount) : 0));
+function setCut(kind, fid, amt) {
+  const [, cutT, prefix] = DUES[kind], id = `${prefix}${fid}-${ui.billFrom}`, cur = db.txns.find(x => x.id === id);
+  const max = r2(dueLeft(kind, fid) + (cur ? num(cur.amount) : 0));
   amt = r2(Math.max(0, amt));
-  if (amt > max) { notify(`${t('cutMax')} ${money(max)}`, 'error'); amt = max; }
+  if (amt > max) { notify(`${t(kind === 'adv' ? 'cutMax' : 'cutMaxFeed')} ${money(max)}`, 'error'); amt = max; }
   if (!amt) db.txns = db.txns.filter(x => x.id !== id);
   else if (cur) { cur.amount = amt; cur.date = payDate(); }
-  else db.txns.push({ id, date: payDate(), farmer: fid, type: 'advcut', amount: amt, note: '' });
+  else db.txns.push({ id, date: payDate(), farmer: fid, type: cutT, amount: amt, note: '' });
   save();
+}
+/** One line under a bill row: what is still due, and the box to type this bill's cut. */
+function cutRow(kind, b) {
+  const left = kind === 'adv' ? b.advLeft : b.feedLeft, done = kind === 'adv' ? b.cut : b.fcut;
+  if (!(left > 0 || done > 0)) return '';
+  const cur = db.txns.find(x => x.id === `${DUES[kind][2]}${b.f.id}-${ui.billFrom}`)?.amount ?? '';
+  return `<div class="advrow"><span>${ic(kind === 'adv' ? 'hand-coins' : 'package')}${esc(t(kind === 'adv' ? 'advLeft' : 'feedLeft'))}<b class="num">${money(left)}</b></span>
+    <label>${esc(t('cutNow'))}<input class="cut num" data-kind="${kind}" data-cut="${b.f.id}" type="number" inputmode="decimal" min="0" step="1" placeholder="0" value="${esc(cur)}"></label></div>`;
 }
 
 VIEWS.bills = () => {
@@ -618,15 +747,14 @@ VIEWS.bills = () => {
       <label>${esc(t('to'))}<input type="date" id="bTo" value="${ui.billTo}"></label></div>
   </div>
   <div class="card metrics three">${metric(t('litres'), qtyf(sum(bills, 'litres')) + ' L')}${metric(t('milkAmt'), money(sum(bills, 'milkAmt')))}${metric(t('netPayable'), money(bills.reduce((s, b) => s + Math.max(0, b.net), 0)))}</div>
-  <div class="card metrics three">${metric(t('advOutTotal'), money(sum(bills, 'advLeft')))}${metric(t('cutTotal'), money(sum(bills, 'cut')))}${metric(t('s_feed'), money(sum(bills, 'feed')))}</div>
+  <div class="card metrics three">${metric(t('advOutTotal'), money(sum(bills, 'advLeft')))}${metric(t('feedOutTotal'), money(sum(bills, 'feedLeft')))}${metric(t('cutTotal'), money(sum(bills, 'cut') + sum(bills, 'fcut')))}</div>
   ${bills.length ? `<div class="toolbar"><span class="grow muted small">${bills.length} ${esc(t('farmers'))}</span><button class="btn btn-sm btn-primary" data-act="payAll">${ic('banknote')}${esc(t('payAll'))}</button><button class="btn btn-sm" data-act="waAll">${ic('send')}${esc(t('sendAll'))}</button><button class="btn btn-sm" data-act="bankCsv">${ic('bank')}${esc(t('bankFile'))}</button><button class="btn btn-sm" data-act="payRegister">${ic('list-checks')}${esc(t('payRegister'))}</button><button class="btn btn-sm" data-act="printAll">${ic('printer')}${esc(t('printAll'))}</button></div>` : ''}
   <div class="card flush">${bills.length ? `<ul class="list">${bills.map(b => `
     <li class="billrow"><div class="brow" data-act="viewBill" data-id="${b.f.id}">${avatar(b.f)}
       <div class="grow"><b>${esc(b.f.name)}</b><small class="num">#${esc(b.f.code)} · ${qtyf(b.litres)} L · ${money(b.milkAmt)}</small></div>
       <div class="amt"><span class="num${b.net < 0 ? ' neg' : ''}">${money(Math.abs(b.net))}</span><span class="pill ${b.net > 0 ? 'due' : b.net < 0 ? 'neg' : 'ok'}">${esc(t(b.net > 0 ? 'due' : b.net < 0 ? 'farmerOwes' : 'paid'))}</span></div>
       ${b.net > 0 ? `<button class="btn btn-sm btn-primary" data-act="payBill" data-id="${b.f.id}">${esc(t('pay'))}</button>` : ic('chevron-right', 'chev')}</div>
-      ${b.advLeft > 0 || b.cut > 0 ? `<div class="advrow"><span>${esc(t('advLeft'))}<b class="num">${money(b.advLeft)}</b></span>
-        <label>${esc(t('cutNow'))}<input class="cut num" data-cut="${b.f.id}" type="number" inputmode="decimal" min="0" step="1" placeholder="0" value="${esc(db.txns.find(x => x.id === `cut-${b.f.id}-${ui.billFrom}`)?.amount ?? '')}"></label></div>` : ''}</li>`).join('')}</ul>`
+      ${cutRow('adv', b)}${cutRow('feed', b)}</li>`).join('')}</ul>`
     : empty('receipt-text', t('noBills'))}</div></div>`;
 };
 function billPresets() {
@@ -977,8 +1105,8 @@ function slipText(m) {
 function billText(b, from, to) {
   return [head(), `${t('bill')}: ${b.f.name} (${b.f.code})`, `${t('period')}: ${fdate(from)} – ${fdate(to)}`,
     `${t('litres')}: ${qtyf(b.litres)}`, `${t('milkAmt')}: ${money(b.milkAmt)}`, `${t('opening')}: ${money(b.opening)}`, b.bonus ? `${t('bonus')}: ${money(b.bonus)}` : '',
-    b.feed ? `${t('s_feed')}: ${money(b.feed)}` : '', b.ded ? `${t('s_deduction')}: ${money(b.ded)}` : '', b.cut ? `${t('s_advcut')}: ${money(b.cut)}` : '',
-    `${t('paid')}: ${money(b.paid)}`, `*${t('netPayable')}: ${money(b.net)}*`, b.advLeft > 0 ? `${t('advLeft')}: ${money(b.advLeft)}` : ''].filter(Boolean).join('\n');
+    b.ded ? `${t('s_deduction')}: ${money(b.ded)}` : '', b.cut ? `${t('s_advcut')}: ${money(b.cut)}` : '', b.fcut ? `${t('s_feedcut')}: ${money(b.fcut)}` : '',
+    `${t('paid')}: ${money(b.paid)}`, `*${t('netPayable')}: ${money(b.net)}*`, b.advLeft > 0 ? `${t('advLeft')}: ${money(b.advLeft)}` : '', b.feedLeft > 0 ? `${t('feedLeft')}: ${money(b.feedLeft)}` : ''].filter(Boolean).join('\n');
 }
 /** Farmer bill in muster layout: one row per date, morning and evening side by side. */
 function billHtml(b, from, to) {
@@ -1005,16 +1133,16 @@ function billHtml(b, from, to) {
       <tbody>${dates.map(d => `<tr><td class="d">${esc(fday(d))}</td>${cells(days[d]?.M)}${cells(days[d]?.E)}</tr>`).join('')}</tbody>
       <tfoot><tr><td class="d">${esc(t('total'))}</td>${cells(b.pm.filter(m => m.session === 'M'))}${cells(b.pm.filter(m => m.session === 'E'))}</tr></tfoot></table></div>
     <div class="bill-foot">
-      <div>${b.pt.some(x => x.type !== 'advance') ? `<table class="ded"><thead><tr><th>${esc(t('date'))}</th><th>${esc(t('note'))}</th><th class="r">${esc(t('amount'))}</th></tr></thead>
-        <tbody>${b.pt.filter(x => x.type !== 'advance').map(x => `<tr><td class="nw">${esc(fday(x.date))}</td><td>${esc([t('s_' + x.type), x.note].filter(Boolean).join(' · '))}</td><td class="r">${x.type === 'bonus' ? '+' : '−'}${r2(x.amount).toFixed(2)}</td></tr>`).join('')}</tbody></table>` : ''}</div>
+      <div>${b.pt.some(x => !GIVEN.has(x.type)) ? `<table class="ded"><thead><tr><th>${esc(t('date'))}</th><th>${esc(t('note'))}</th><th class="r">${esc(t('amount'))}</th></tr></thead>
+        <tbody>${b.pt.filter(x => !GIVEN.has(x.type)).map(x => `<tr><td class="nw">${esc(fday(x.date))}</td><td>${esc([t('s_' + x.type), x.note].filter(Boolean).join(' · '))}</td><td class="r">${x.type === 'bonus' ? '+' : '−'}${r2(x.amount).toFixed(2)}</td></tr>`).join('')}</tbody></table>` : ''}</div>
       <dl class="kv"><dt>${esc(t('totalLitres'))}</dt><dd>${qtyf(b.litres)} L</dd>
         <dt>${esc(t('milkAmt'))}</dt><dd>${money(b.milkAmt)}</dd>
         ${b.bonus ? `<dt>${esc(t('bonus'))}</dt><dd>${money(b.bonus)}</dd>` : ''}
         <dt>${esc(t('opening'))}</dt><dd>${money(b.opening)}</dd>
-        ${b.feed ? `<dt>${esc(t('s_feed'))}</dt><dd>${minus(b.feed)}</dd>` : ''}${b.ded ? `<dt>${esc(t('s_deduction'))}</dt><dd>${minus(b.ded)}</dd>` : ''}
-        ${b.cut ? `<dt>${esc(t('s_advcut'))}</dt><dd>${minus(b.cut)}</dd>` : ''}<dt>${esc(t('paid'))}</dt><dd>${minus(b.paid)}</dd>
+        ${b.ded ? `<dt>${esc(t('s_deduction'))}</dt><dd>${minus(b.ded)}</dd>` : ''}${b.cut ? `<dt>${esc(t('s_advcut'))}</dt><dd>${minus(b.cut)}</dd>` : ''}
+        ${b.fcut ? `<dt>${esc(t('s_feedcut'))}</dt><dd>${minus(b.fcut)}</dd>` : ''}<dt>${esc(t('paid'))}</dt><dd>${minus(b.paid)}</dd>
         <dt class="tot">${esc(t(b.net < 0 ? 'farmerOwes' : 'netPayable'))}</dt><dd class="tot">${money(Math.abs(b.net))}</dd>
-        ${b.advLeft > 0 || b.adv ? `<dt>${esc(t('advLeft'))}</dt><dd>${money(b.advLeft)}</dd>` : ''}</dl>
+        ${b.advLeft > 0 || b.adv ? `<dt>${esc(t('advLeft'))}</dt><dd>${money(b.advLeft)}</dd>` : ''}${b.feedLeft > 0 || b.feed ? `<dt>${esc(t('feedLeft'))}</dt><dd>${money(b.feedLeft)}</dd>` : ''}</dl>
     </div>
     <div class="bill-sign"><span>${esc(t('farmerSign'))}</span><span>${esc(t('dairySign'))}</span></div></div>`;
 }
@@ -1023,7 +1151,7 @@ function billHtml(b, from, to) {
 // field: [key, input type, label key, select options, option label prefix]
 const FORMS = {
   farmer: { store: 'farmers', title: 'addFarmer', fields: [['photo', 'photo', 'photo'], ['code', 'text', 'code'], ['name', 'text', 'name'], ['phone', 'tel', 'phone'], ['village', 'text', 'village'], ['type', 'select', 'milkType', ['cow', 'buffalo'], ''], ['status', 'select', 'status', ['active', 'inactive'], 'st_'], ['joined', 'date', 'joined'], ['upi', 'text', 'upiId'], ['bankName', 'text', 'bankName'], ['bankAcc', 'text', 'bankAcc'], ['ifsc', 'text', 'ifsc'], ['note', 'text', 'note']] },
-  txn: { store: 'txns', title: 'addTxn', fields: [['date', 'date', 'date'], ['farmer', 'farmer', 'farmer'], ['type', 'select', 'type', ['advance', 'advcut', 'feed', 'deduction', 'payment', 'bonus'], ''], ['amount', 'number', 'amount'], ['note', 'text', 'note']] },
+  txn: { store: 'txns', title: 'addTxn', fields: [['date', 'date', 'date'], ['farmer', 'farmer', 'farmer'], ['type', 'select', 'type', ['advance', 'advcut', 'feed', 'feedcut', 'deduction', 'payment', 'bonus'], ''], ['amount', 'number', 'amount'], ['note', 'text', 'note']] },
   expense: { store: 'expenses', title: 'addExpense', fields: [['date', 'date', 'date'], ['category', 'select', 'category', EXP_CATS, 'cat_'], ['amount', 'number', 'amount'], ['note', 'text', 'note']] },
   product: { store: 'txns', title: 'addProduct', fields: [['date', 'date', 'date'], ['farmer', 'farmer', 'farmer'], ['item', 'text', 'item'], ['qty', 'number', 'qty'], ['rate', 'number', 'rate']] },
   sale: { store: 'sales', title: 'addSale', fields: [['date', 'date', 'date'], ['buyer', 'text', 'buyer'], ['sent', 'number', 'sentQty'], ['qty', 'number', 'acceptedQty'], ['fat', 'number', 'plantFat'], ['snf', 'number', 'plantSnf'], ['rate', 'number', 'rate'], ['note', 'text', 'note']] },
@@ -1109,12 +1237,12 @@ const ACT = {
       `${t('avgFat')}: ${d.fat}`, `${t('avgSnf')}: ${d.snf}`, `*${t('amount')}: ${money(d.amount)}*`].filter(Boolean).join('\n'));
   },
   payRegister: () => {
-    const bills = billsFor(ui.billFrom, ui.billTo), n = v => num(v) ? r2(v).toFixed(2) : '', cols = ['milkAmt', 'bonus', 'feed', 'ded', 'cut', 'paid'];
+    const bills = billsFor(ui.billFrom, ui.billTo), n = v => num(v) ? r2(v).toFixed(2) : '', cols = ['milkAmt', 'bonus', 'ded', 'cut', 'fcut', 'paid'];
     printHtml(`<div class="billdoc"><h3>${esc(db.settings.dairyName || t('app'))}</h3>
       <div class="meta"><span>${esc(t('payRegister'))}</span><span>${esc(fday(ui.billFrom))} – ${esc(fdate(ui.billTo))}</span></div>
-      <table><thead><tr><th>${esc(t('code'))}</th><th>${esc(t('name'))}</th><th class="r">${esc(t('litres'))}</th><th class="r">${esc(t('milkAmt'))}</th><th class="r">${esc(t('bonus'))}</th><th class="r">${esc(t('s_feed'))}</th><th class="r">${esc(t('s_deduction'))}</th><th class="r">${esc(t('s_advcut'))}</th><th class="r">${esc(t('paid'))}</th><th class="r">${esc(t('netPayable'))}</th><th class="r">${esc(t('advLeft'))}</th><th class="sign">${esc(t('signature'))}</th></tr></thead>
-      <tbody>${bills.map(b => `<tr><td>${esc(b.f.code)}</td><td>${esc(b.f.name)}</td><td class="r">${qtyf(b.litres)}</td>${cols.map(k => `<td class="r">${n(b[k])}</td>`).join('')}<td class="r"><b>${r2(b.net).toFixed(2)}</b></td><td class="r">${n(b.advLeft)}</td><td class="sign"></td></tr>`).join('')}
-      <tr class="sum"><td>${esc(t('total'))}</td><td></td><td class="r">${qtyf(sum(bills, 'litres'))}</td>${cols.map(k => `<td class="r">${n(sum(bills, k))}</td>`).join('')}<td class="r">${r2(sum(bills, 'net')).toFixed(2)}</td><td class="r">${n(sum(bills, 'advLeft'))}</td><td></td></tr></tbody></table></div>`);
+      <table><thead><tr><th>${esc(t('code'))}</th><th>${esc(t('name'))}</th><th class="r">${esc(t('litres'))}</th><th class="r">${esc(t('milkAmt'))}</th><th class="r">${esc(t('bonus'))}</th><th class="r">${esc(t('s_deduction'))}</th><th class="r">${esc(t('s_advcut'))}</th><th class="r">${esc(t('s_feedcut'))}</th><th class="r">${esc(t('paid'))}</th><th class="r">${esc(t('netPayable'))}</th><th class="r">${esc(t('advLeft'))}</th><th class="r">${esc(t('feedLeft'))}</th><th class="sign">${esc(t('signature'))}</th></tr></thead>
+      <tbody>${bills.map(b => `<tr><td>${esc(b.f.code)}</td><td>${esc(b.f.name)}</td><td class="r">${qtyf(b.litres)}</td>${cols.map(k => `<td class="r">${n(b[k])}</td>`).join('')}<td class="r"><b>${r2(b.net).toFixed(2)}</b></td><td class="r">${n(b.advLeft)}</td><td class="r">${n(b.feedLeft)}</td><td class="sign"></td></tr>`).join('')}
+      <tr class="sum"><td>${esc(t('total'))}</td><td></td><td class="r">${qtyf(sum(bills, 'litres'))}</td>${cols.map(k => `<td class="r">${n(sum(bills, k))}</td>`).join('')}<td class="r">${r2(sum(bills, 'net')).toFixed(2)}</td><td class="r">${n(sum(bills, 'advLeft'))}</td><td class="r">${n(sum(bills, 'feedLeft'))}</td><td></td></tr></tbody></table></div>`);
   },
   signIn: () => authEmail('emailIn'),
   signUp: () => authEmail('emailUp'),
@@ -1209,7 +1337,7 @@ const ACT = {
     const m = db.milk.find(x => x.id === ui.lastSlip); if (!m) return;
     const phone = farmerById(m.farmer)?.phone;
     if (db.settings.slipVia === 'sms') location.href = 'sms:' + String(phone || '').replace(/[^\d+]/g, '') + '?body=' + encodeURIComponent(slipText(m).replace(/\*/g, ''));
-    else whatsapp(phone, slipText(m));
+    else return sharePicture(slipCanvas(m), `slip-${safeName(farmerById(m.farmer)?.name)}-${m.date}.png`, phone, slipText(m));
   },
   viewBill: d => {
     const b = billFor(farmerById(d.id), ui.billFrom, ui.billTo);
@@ -1220,13 +1348,13 @@ const ACT = {
   },
   printBill: d => printHtml(billHtml(billFor(farmerById(d.id), ui.billFrom, ui.billTo), ui.billFrom, ui.billTo)),
   printAll: () => printHtml(billsFor(ui.billFrom, ui.billTo).map(b => billHtml(b, ui.billFrom, ui.billTo)).join('')),
-  waBill: d => { const f = farmerById(d.id); whatsapp(f.phone, billText(billFor(f, ui.billFrom, ui.billTo), ui.billFrom, ui.billTo)); },
-  waStatement: d => { const f = farmerById(d.id), [from, to] = cyclePeriod(); whatsapp(f.phone, billText(billFor(f, from, to), from, to)); },
+  waBill: d => shareBill(farmerById(d.id), ui.billFrom, ui.billTo),
+  waStatement: d => { const [from, to] = cyclePeriod(); return shareBill(farmerById(d.id), from, to); },
   payBill: d => { const b = billFor(farmerById(d.id), ui.billFrom, ui.billTo); openForm('txn', { farmer: d.id, type: 'payment', date: payDate(), note: payNote(), amount: b.net > 0 ? b.net : '' }); },
   csv: d => {
     const name = id => farmerById(id)?.name ?? '', code = id => farmerById(id)?.code ?? '';
     if (d.v === 'milk') csv([['Date', 'Session', 'Code', 'Farmer', 'Litres', 'Fat', 'SNF', 'Rate', 'Amount'], ...[...db.milk].sort(byDate).map(m => [m.date, m.session === 'M' ? 'Morning' : 'Evening', code(m.farmer), name(m.farmer), m.qty, m.fat, m.snf, m.rate, m.amount])], 'milk-entries.csv');
-    if (d.v === 'bal') csv([['Code', 'Name', 'Phone', 'Village', 'Milk type', 'Total litres', 'Milk amount', 'Feed+deductions+advance cut', 'Paid', 'Balance payable'], ...[...db.farmers].sort(codeSort).map(f => { const ms = db.milk.filter(m => m.farmer === f.id), ts = db.txns.filter(x => x.farmer === f.id); return [f.code, f.name, f.phone, f.village, f.type, sum(ms, 'qty'), sum(ms, 'amount'), sum(ts.filter(x => ['deduction', 'feed', 'advcut'].includes(x.type)), 'amount'), sum(ts.filter(x => x.type === 'payment'), 'amount'), balance(f.id)]; })], 'farmer-balances.csv');
+    if (d.v === 'bal') csv([['Code', 'Name', 'Phone', 'Village', 'Milk type', 'Total litres', 'Milk amount', 'Feed+deductions+advance cut', 'Paid', 'Balance payable'], ...[...db.farmers].sort(codeSort).map(f => { const ms = db.milk.filter(m => m.farmer === f.id), ts = db.txns.filter(x => x.farmer === f.id); return [f.code, f.name, f.phone, f.village, f.type, sum(ms, 'qty'), sum(ms, 'amount'), sum(ts.filter(x => ['deduction', 'feedcut', 'advcut'].includes(x.type)), 'amount'), sum(ts.filter(x => x.type === 'payment'), 'amount'), balance(f.id)]; })], 'farmer-balances.csv');
     if (d.v === 'exp') csv([['Date', 'Category', 'Note', 'Amount'], ...db.expenses.map(e => [e.date, e.category, e.note, e.amount])], 'expenses.csv');
     if (d.v === 'sales') csv([['Date', 'Buyer', 'Litres', 'Rate', 'Amount', 'Note'], ...db.sales.map(s => [s.date, s.buyer, s.qty, s.rate, s.amount, s.note])], 'milk-sales.csv');
   },
@@ -1428,7 +1556,7 @@ document.addEventListener('change', e => {
   else if (id === 'nFrom' || id === 'nTo') { if (v) { ui[id === 'nFrom' ? 'bonFrom' : 'bonTo'] = v; render(); } }
   else if (id === 'rFrom' || id === 'rTo') { if (v) { ui[id === 'rFrom' ? 'repFrom' : 'repTo'] = v; render(); } }
   else if (e.target.matches('[data-rate]')) rateExamples();
-  else if (e.target.matches('.cut')) setCut(e.target.dataset.cut, num(v));
+  else if (e.target.matches('.cut')) setCut(e.target.dataset.kind, e.target.dataset.cut, num(v));
   else if (id === 'restoreFile') restoreFrom(e.target);
   else if (id === 'photoFile') photoFrom(e.target);
 });

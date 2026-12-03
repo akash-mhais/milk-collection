@@ -81,7 +81,7 @@
   }
 
   function billHtml(c) {
-    const f = data.farmer, pm = (data.milk || []).filter(x => x.d >= c.from && x.d <= c.to), pt = (data.txns || []).filter(x => x.d >= c.from && x.d <= c.to && x.t !== 'advance');
+    const f = data.farmer, pm = (data.milk || []).filter(x => x.d >= c.from && x.d <= c.to), pt = (data.txns || []).filter(x => x.d >= c.from && x.d <= c.to && x.t !== 'advance' && x.t !== 'feed');
     const days = {}; for (const x of pm) { const d = (days[x.d] = days[x.d] || {}); (d[x.s] = d[x.s] || []).push(x); }
     const span = Math.round((toDate(c.to) - toDate(c.from)) / 864e5) + 1;
     const dates = Array.from({ length: Math.min(31, Math.max(0, span)) }, (_, i) => addDays(c.from, i));
@@ -113,7 +113,7 @@
         <div class="grow"><b>${esc(fday(x.d))} · ${esc(sess(x.s))}</b><small class="num">${esc(t('fat'))} ${esc(x.f || '–')} · ${esc(t('snf'))} ${esc(x.n || '–')} · ${money(x.r)}</small></div>
         <div class="amt"><span class="num">${qtyf(x.q)} L</span><small class="num">${money(x.a)}</small></div></li>`).join('')}</ul>` : empty('milk', t('noEntries'))}</div>`;
     else if (ui.tab === 'account') body = `<div class="card flush">${ts.length ? `<ul class="list">${ts.map(x => `<li><div class="grow"><b>${esc(t('s_' + x.t))}</b><small>${esc(fday(x.d))}${x.n ? ' · ' + esc(x.n) : ''}</small></div>
-        <div class="amt num${x.t === 'bonus' || x.t === 'advance' ? '' : ' neg'}">${x.t === 'bonus' ? '+' : x.t === 'advance' ? '' : '−'}${money(x.a)}</div></li>`).join('')}</ul>` : empty('hand-coins', t('noEntries'))}</div>`;
+        <div class="amt num${x.t === 'bonus' || x.t === 'advance' || x.t === 'feed' ? '' : ' neg'}">${x.t === 'bonus' ? '+' : x.t === 'advance' || x.t === 'feed' ? '' : '−'}${money(x.a)}</div></li>`).join('')}</ul>` : empty('hand-coins', t('noEntries'))}</div>`;
     else body = `<div class="card flush">${(data.cycles || []).length ? `<ul class="list">${data.cycles.map((c, i) => `<li class="tap" data-act="bill" data-v="${i}"><span class="stat-ic">${ic('receipt-text')}</span>
         <div class="grow"><b>${esc(fday(c.from))} – ${esc(fdate(c.to))}</b><small class="num">${qtyf(c.litres)} L · ${money(c.milk)}</small></div>
         <div class="amt"><span class="num${c.net < 0 ? ' neg' : ''}">${money(Math.abs(c.net))}</span><span class="pill ${c.net > 0 ? 'due' : c.net < 0 ? 'neg' : 'ok'}">${esc(t(c.net > 0 ? 'due' : c.net < 0 ? 'farmerOwes' : 'paid'))}</span></div>${ic('chevron-right', 'chev')}</li>`).join('')}</ul>` : empty('receipt-text', t('noBills'))}</div>`;
@@ -123,6 +123,7 @@
       <div class="card"><div class="prof-h">${avatar(f)}<div class="grow"><h2>${esc(f.name)}</h2><small><span class="num">#${esc(f.code)}</span>${esc([t(f.type || 'cow'), f.village].filter(Boolean).map(x => ' · ' + x).join(''))}</small></div></div>
         <div class="balance"><span class="lbl">${esc(t(bal < 0 ? 'youOwe' : 'toReceive'))}</span><b class="num${bal < 0 ? ' neg' : ''}">${money(Math.abs(bal))}</b>
           ${num(data.advance) > 0 ? `<span class="small">${esc(t('advLeft'))}: <b class="num">${money(data.advance)}</b></span>` : ''}
+          ${num(data.feedDue) > 0 ? `<span class="small">${esc(t('feedLeft'))}: <b class="num">${money(data.feedDue)}</b></span>` : ''}
           <span class="muted small">${esc(t('updatedAt'))}: ${esc(new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(num(data.updated))))}</span></div>
         <div class="actions top0"><button class="btn btn-sm btn-primary" data-act="refresh">${ic('refresh-cw')}${esc(t('refresh'))}</button><button class="btn btn-sm" data-act="logout">${ic('log-out')}${esc(t('logout'))}</button></div></div>
       <div class="chips">${chip('thisCycle')}${chip('lastCycle')}${chip('thisMonth')}${chip('last90')}</div>
