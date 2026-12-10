@@ -13,6 +13,14 @@
           ".write": "auth != null && (!data.exists() || data.child('owner').val() === auth.uid) && (!newData.exists() || newData.child('owner').val() === auth.uid)"
         }
       }
+    },
+    "fportal": {
+      "$email": {
+        ".read": "auth != null && auth.token.email_verified == true && auth.token.email.toLowerCase().replace('.', ',') === $email",
+        "$entry": {
+          ".write": "auth != null && $entry.beginsWith(auth.uid + '_') && (!data.exists() || data.child('owner').val() === auth.uid) && (!newData.exists() || newData.child('owner').val() === auth.uid)"
+        }
+      }
     }
   }
 }

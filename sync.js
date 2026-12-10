@@ -95,6 +95,8 @@ const Sync = (() => {
   async function google() {
     const p = new firebase.auth.GoogleAuthProvider();
     p.setCustomParameters({ prompt: 'select_account' });
+    // In the installed app a pop-up window is not available, so go through a full-page redirect.
+    if (matchMedia('(display-mode: standalone)').matches || document.referrer.startsWith('android-app://')) return fa.signInWithRedirect(p);
     try { await fa.signInWithPopup(p); }
     catch (e) {
       if (e && (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment')) return fa.signInWithRedirect(p);
@@ -135,6 +137,7 @@ const Sync = (() => {
     const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
     return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
   }
+  const fportalUrl = (path, tok) => `${cfg.databaseURL.replace(/\/$/, '')}/fportal/${path}.json?${cfg.dbQuery || ''}auth=${encodeURIComponent(tok)}`;
   const portalUrl = (path, tok) => `${cfg.databaseURL.replace(/\/$/, '')}/portal/${path}.json?${cfg.dbQuery || ''}auth=${encodeURIComponent(tok)}`;
   async function publishPortals(tok) {
     const sent = read(PORTAL_KEY) || {}, next = {};
@@ -151,7 +154,19 @@ const Sync = (() => {
       next[f.id] = { path, h };
       write(PORTAL_KEY, { ...sent, ...next });
     }
-    for (const id in sent) if (!next[id]) await call(portalUrl(sent[id].path, tok), { method: 'DELETE' }).catch(() => {});
+    // Farmers with a Gmail on file read their copy after signing in with Google: fportal/<email>/<dairy>_<farmer>.
+    for (const f of db.farmers) {
+      const em = String(f.gmail || '').trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em) || /[#$\[\]\/]/.test(em)) continue;
+      const path = `${em.replace(/\./g, ',')}/${auth.uid}_${f.id}`, payload = portalPayload(f), h = hash(payload), k = 'g:' + f.id, was = sent[k];
+      if (!was || was.path !== path || was.h !== h) {
+        await call(fportalUrl(path, tok), { method: 'PUT', headers: json, body: JSON.stringify({ ...payload, owner: auth.uid, updated: Date.now() }) });
+        if (was && was.path !== path) await call(fportalUrl(was.path, tok), { method: 'DELETE' }).catch(() => {});
+      }
+      next[k] = { path, h };
+      write(PORTAL_KEY, { ...sent, ...next });
+    }
+    for (const id in sent) if (!next[id]) await call((id.startsWith('g:') ? fportalUrl : portalUrl)(sent[id].path, tok), { method: 'DELETE' }).catch(() => {});
     write(PORTAL_KEY, next);
   }
 

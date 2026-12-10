@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '4.6.0';
+const APP_VERSION = '5.0.0';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -227,6 +227,10 @@ const randPin = () => String(1000 + crypto.getRandomValues(new Uint32Array(1))[0
 const portalLink = f => new URL('farmer.html#' + f.portal.token, location.href).href;
 function portalCard(f) {
   if (!Sync.configured()) return '';
+  const gm = f.gmail ? `<div class="notice ${Sync.signedIn() ? 'info' : ''}">${ic('users')}<span>${esc(t('gmailOn'))} <b>${esc(f.gmail)}</b></span></div>` : `<p class="note">${esc(t('gmailHow'))}</p>`;
+  return `<div class="card"><div class="card-h"><h2>${esc(t('farmerApp'))}</h2>${f.gmail && Sync.signedIn() ? `<span class="pill ok">${esc(t('st_active'))}</span>` : ''}</div>${gm}</div>` + portalLinkCard(f);
+}
+function portalLinkCard(f) {
   const h = `<div class="card-h"><h2>${esc(t('farmerLogin'))}</h2>${f.portal?.token ? `<span class="pill ok">${esc(t('st_active'))}</span>` : ''}</div><p class="note">${esc(t('farmerLoginNote'))}</p>`;
   if (!Sync.signedIn()) return `<div class="card">${h}<div class="notice info">${ic('cloud')}<span>${esc(t('signInFirst'))}</span><button class="btn btn-sm" data-act="goSub" data-v="sync">${esc(t('signIn'))}</button></div></div>`;
   if (!f.portal?.token) return `<div class="card">${h}<button class="btn btn-primary" data-act="portalOn" data-id="${f.id}">${ic('user-plus')}${esc(t('createFarmerLogin'))}</button></div>`;
@@ -270,6 +274,36 @@ function filterFarmers(q) {
   const exact = toks.length === 1 ? list.findIndex(f => String(f.code).toLowerCase() === toks[0]) : -1;
   if (exact > 0) list.unshift(list.splice(exact, 1)[0]);   // an exact ID match goes first
   return list;
+}
+
+/* ---------- first screen: dairy or farmer ---------- */
+const ROLE_KEY = KEY + '.role', SKIP_KEY = KEY + '.noAccount';
+/** Decide what opens first. Existing registers go straight to the dairy app; farmers go to their own page. */
+function pickStart() {
+  if (location.hash === '#choose') { Store.set(ROLE_KEY, 'none'); history.replaceState(null, '', location.pathname); }
+  let role = Store.get(ROLE_KEY);
+  if (!role) { role = db.farmers.length || db.milk.length || Store.get(KEY + '.auth') ? 'dairy' : 'none'; if (role === 'dairy') Store.set(ROLE_KEY, role); }
+  if (role === 'farmer') { location.replace('farmer.html'); return; }
+  ui.start = role === 'none' ? 'choose' : !Store.get(KEY + '.auth') && !Store.get(SKIP_KEY) && !db.farmers.length && Sync.configured() ? 'signin' : '';
+}
+const langChips = () => `<div class="chips center">${Object.keys(I18N).map(k => chipBtn('startLang', k, I18N[k]._name, db.settings.lang === k)).join('')}</div>`;
+function startHtml() {
+  const brand = `<div class="start-brand"><span class="logo big${hasLogo() ? ' pic' : ''}">${brandMark()}</span><h1>${esc(t('app'))}</h1><p>${esc(t('startTag'))}</p></div>`;
+  if (ui.start === 'choose') return `<div class="start">${langChips()}${brand}
+    <p class="start-q">${esc(t('whoAreYou'))}</p>
+    <button class="role" data-act="roleDairy"><span class="stat-ic">${ic('storefront')}</span><span class="grow"><b>${esc(t('roleDairy'))}</b><small>${esc(t('roleDairyNote'))}</small></span>${ic('chevron-right', 'chev')}</button>
+    <button class="role" data-act="roleFarmer"><span class="stat-ic alt">${ic('cow')}</span><span class="grow"><b>${esc(t('roleFarmer'))}</b><small>${esc(t('roleFarmerNote'))}</small></span>${ic('chevron-right', 'chev')}</button></div>`;
+  return `<div class="start">${brand}
+    <p class="start-q">${esc(t('dairySignIn'))}</p>
+    <button class="btn btn-lg gbtn" data-act="authGoogle">${G_LOGO}${esc(t('withGoogle'))}</button>
+    <details class="more-ways"><summary>${esc(t('useEmail'))}</summary>
+      <form id="authForm" novalidate>
+        <label class="field">${esc(t('email'))}<input id="aEmail" type="email" inputmode="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="120"></label>
+        <label class="field">${esc(t('password'))}<input id="aPass" type="password" autocomplete="current-password" maxlength="100"></label>
+        <button class="btn btn-primary btn-lg" data-act="signIn">${esc(t('signIn'))}</button>
+        <div class="actions fill"><button type="button" class="btn" data-act="signUp">${esc(t('createAccount'))}</button><button type="button" class="btn" data-act="forgot">${esc(t('forgot'))}</button></div></form></details>
+    <p class="note center">${esc(t('sameMethod'))}</p>
+    <div class="start-links"><button class="linkbtn" data-act="noAccount">${esc(t('noAccount'))}</button><button class="linkbtn" data-act="roleBack">${ic('arrow-left')}${esc(t('back'))}</button></div></div>`;
 }
 
 /* ---------- app lock and staff mode (per device) ---------- */
@@ -559,37 +593,34 @@ VIEWS.home = () => {
        <button class="btn" data-act="demoLoad">${ic('users')}${esc(t('demoLoad'))}</button>
        ${Sync.configured() && !Sync.signedIn() ? `<button class="btn" data-act="goSub" data-v="sync">${ic('cloud')}${esc(t('haveAccount'))}</button>` : ''}`)}</div></div>`;
   }
-  const tl = db.milk.filter(m => m.date === today());
-  const part = s => { const x = tl.filter(m => m.session === s); return `<div>${ic(s === 'M' ? 'sun' : 'moon')}<span>${esc(sessName(s))}</span><b class="num">${qtyf(sum(x, 'qty'))} L</b><small class="num">${x.length} ${esc(t('entriesCount'))}</small></div>`; };
-  const fatRows = tl.filter(m => num(m.fat) > 0), fatQty = sum(fatRows, 'qty');
+  const td = today(), tl = db.milk.filter(m => m.date === td), sess = new Date().getHours() < 13 ? 'M' : 'E';
+  const sl = tl.filter(m => m.session === sess), other = tl.filter(m => m.session !== sess);
+  const fatRows = sl.filter(m => num(m.fat) > 0), fatQty = sum(fatRows, 'qty');
   const avgFat = fatQty ? (fatRows.reduce((s, m) => s + num(m.fat) * num(m.qty), 0) / fatQty).toFixed(1) : '–';
-  const payable = r2(db.farmers.reduce((s, f) => s + Math.max(0, balance(f.id)), 0));
-  const [cf, ct] = cyclePeriod();
-  const cycleAmt = sum(db.milk.filter(m => m.date >= cf && m.date <= ct), 'amount');
-  const sess = new Date().getHours() < 13 ? 'M' : 'E';
-  const pend = pendingFor(today(), sess);
-  const stat = (icon, label, value, act, v) => `<button class="stat" data-act="${act}" data-v="${v}"><span class="stat-ic">${ic(icon)}</span><span class="lbl">${esc(label)}</span><b class="num">${value}</b></button>`;
-  const recent = db.milk.slice(-5).reverse();
+  const active = db.farmers.filter(f => f.status !== 'inactive').length;
+  const pend = pendingFor(td, sess), recent = db.milk.slice(-4).reverse();
+  const [cf, ct] = cyclePeriod(), due = isStaff() ? [] : billsFor(cf, ct).filter(b => b.net > 0);
+  const act = (icon, label, a, v, extra = '') => `<button class="qa" data-act="${a}"${v ? ` data-v="${v}"` : ''}${extra}><span class="stat-ic">${ic(icon)}</span><span>${esc(label)}</span></button>`;
   return `${backupNotice()}${signInNotice()}
   <div class="dash"><div>
     <section class="hero">
-      <div class="hero-top"><span>${esc(t('todayColl'))}</span><span class="num">${tl.length} ${esc(t('entriesCount'))}</span></div>
-      <div class="hero-main"><b class="num">${qtyf(sum(tl, 'qty'))}<small> L</small></b><span class="num">${money(sum(tl, 'amount'))}</span></div>
-      <div class="hero-split">${part('M')}${part('E')}</div>
-      <button class="btn btn-hero" data-act="tab" data-v="entry">${ic('plus')}${esc(t('newEntry'))}</button>
+      <div class="hero-top"><span>${ic(sess === 'M' ? 'sun' : 'moon')} ${esc(sessName(sess))} · ${esc(fday(td))}</span><span class="num">${new Set(sl.map(m => m.farmer)).size} / ${active} ${esc(t('farmers'))}</span></div>
+      <div class="hero-main"><b class="num">${qtyf(sum(sl, 'qty'))}<small> L</small></b><span class="num">${money(sum(sl, 'amount'))}</span></div>
+      <div class="hero-mini"><span>${esc(t('avgFat'))} <b class="num">${avgFat}</b></span><span>${esc(sessName(sess === 'M' ? 'E' : 'M'))} <b class="num">${qtyf(sum(other, 'qty'))} L</b></span><span>${esc(t('today'))} <b class="num">${qtyf(sum(tl, 'qty'))} L</b></span></div>
+      <button class="btn btn-hero" data-act="tab" data-v="entry">${ic('plus')}${esc(t('startEntry'))}</button>
     </section>
-    ${isStaff() ? '' : `<div class="tiles quick"><button class="tile" data-act="page" data-v="plant"><span class="stat-ic">${ic('truck')}</span><span>${esc(t('plantAcct'))}</span></button>
-      <button class="tile" data-act="addRec" data-kind="product"><span class="stat-ic">${ic('package')}</span><span>${esc(t('addProduct'))}</span></button>
-      <button class="tile" data-act="addRec" data-kind="txn"><span class="stat-ic">${ic('hand-coins')}</span><span>${esc(t('addTxn'))}</span></button>
-      <button class="tile" data-act="page" data-v="rates"><span class="stat-ic">${ic('sliders-horizontal')}</span><span>${esc(t('rateChart'))}</span></button></div>`}
-    <div class="stats">
-      ${stat('users', t('poured'), `${new Set(tl.map(m => m.farmer)).size}<small> / ${db.farmers.length}</small>`, 'tab', 'farmers')}
-      ${stat('droplet', t('avgFat'), avgFat, 'goSub', 'report')}
-      ${isStaff() ? '' : stat('wallet', t('totalPayable'), money(payable), 'tab', 'bills') + stat('trending-up', t('thisCycle'), money(cycleAmt), 'tab', 'bills')}
+    <div class="qgrid">
+      ${act('users', t('findFarmer'), 'tab', 'farmers')}
+      ${isStaff() ? '' : act('receipt-text', t('billsPay'), 'tab', 'bills')}
+      ${isStaff() ? '' : act('hand-coins', t('addTxn'), 'addRec', '', ' data-kind="txn"')}
+      ${isStaff() ? '' : act('package', t('addProduct'), 'addRec', '', ' data-kind="product"')}
+      ${isStaff() ? '' : act('truck', t('plantAcct'), 'page', 'plant')}
+      ${act('printer', t('shiftReport'), 'homeShift')}
     </div>
+    ${due.length ? `<button class="card duecard" data-act="tab" data-v="bills"><span class="stat-ic">${ic('wallet')}</span><span class="grow"><span class="lbl">${esc(t('dueThisCycle'))} · ${esc(fday(cf))} – ${esc(fday(ct))}</span><b class="num">${money(sum(due, 'net'))}</b><small>${due.length} ${esc(t('farmers'))}</small></span>${ic('chevron-right', 'chev')}</button>` : ''}
   </div><div>
-    <div class="card"><div class="card-h"><h2>${esc(t('last7'))}</h2></div>${chart(addDays(today(), -6), today())}</div>
-    <div class="card"><div class="card-h"><h2>${esc(t('pending'))} · ${esc(sessName(sess))}</h2><span class="num">${pend.length}</span></div>${pendingHtml(pend, 10)}</div>
+    <div class="card"><div class="card-h"><h2>${esc(t('pending'))} · ${esc(sessName(sess))}</h2><span class="num">${pend.length}</span></div>${pendingHtml(pend, 12)}</div>
+    <div class="card"><div class="card-h"><h2>${esc(t('last7'))}</h2></div>${chart(addDays(td, -6), td)}</div>
     <div class="card flush"><div class="card-h"><h2>${esc(t('recent'))}</h2></div>
       ${recent.length ? `<ul class="list">${recent.map(m => milkRow(m, 'openMilk')).join('')}</ul>` : empty('milk', t('noEntries'))}</div>
   </div></div>`;
@@ -719,7 +750,7 @@ function farmerProfile(f) {
   } else {
     const row = (k, v) => `<dt>${esc(t(k))}</dt><dd>${esc(v || '–')}</dd>`;
     body = `<div class="card"><dl class="kv wrap">${row('code', f.code)}${row('name', f.name)}${row('phone', f.phone)}${row('village', f.village)}${row('milkType', t(f.type || 'cow'))}
-      ${row('status', t('st_' + (f.status || 'active')))}${row('joined', f.joined ? fdate(f.joined) : '')}${row('upiId', f.upi)}${row('bankName', f.bankName)}${row('bankAcc', f.bankAcc)}${row('ifsc', f.ifsc)}${row('note', f.note)}</dl>
+      ${row('status', t('st_' + (f.status || 'active')))}${row('joined', f.joined ? fdate(f.joined) : '')}${row('farmerGmail', f.gmail)}${row('upiId', f.upi)}${row('bankName', f.bankName)}${row('bankAcc', f.bankAcc)}${row('ifsc', f.ifsc)}${row('note', f.note)}</dl>
       <div class="actions"><button class="btn btn-primary" data-act="editFarmer" data-id="${f.id}">${ic('pencil')}${esc(t('edit'))}</button></div></div>${portalCard(f)}`;
   }
   const tel = String(f.phone || '').replace(/[^\d+]/g, '');
@@ -1183,7 +1214,7 @@ function billHtml(b, from, to) {
 /* ---------- record forms (farmer, txn, expense, sale) ---------- */
 // field: [key, input type, label key, select options, option label prefix]
 const FORMS = {
-  farmer: { store: 'farmers', title: 'addFarmer', fields: [['photo', 'photo', 'photo'], ['code', 'text', 'code'], ['name', 'text', 'name'], ['phone', 'tel', 'phone'], ['village', 'text', 'village'], ['type', 'select', 'milkType', ['cow', 'buffalo'], ''], ['status', 'select', 'status', ['active', 'inactive'], 'st_'], ['joined', 'date', 'joined'], ['upi', 'text', 'upiId'], ['bankName', 'text', 'bankName'], ['bankAcc', 'text', 'bankAcc'], ['ifsc', 'text', 'ifsc'], ['note', 'text', 'note']] },
+  farmer: { store: 'farmers', title: 'addFarmer', fields: [['photo', 'photo', 'photo'], ['code', 'text', 'code'], ['name', 'text', 'name'], ['phone', 'tel', 'phone'], ['village', 'text', 'village'], ['type', 'select', 'milkType', ['cow', 'buffalo'], ''], ['status', 'select', 'status', ['active', 'inactive'], 'st_'], ['joined', 'date', 'joined'], ['gmail', 'email', 'farmerGmail'], ['upi', 'text', 'upiId'], ['bankName', 'text', 'bankName'], ['bankAcc', 'text', 'bankAcc'], ['ifsc', 'text', 'ifsc'], ['note', 'text', 'note']] },
   txn: { store: 'txns', title: 'addTxn', fields: [['date', 'date', 'date'], ['farmer', 'farmer', 'farmer'], ['type', 'select', 'type', ['advance', 'advcut', 'feed', 'feedcut', 'deduction', 'payment', 'bonus'], ''], ['amount', 'number', 'amount'], ['note', 'text', 'note']] },
   expense: { store: 'expenses', title: 'addExpense', fields: [['date', 'date', 'date'], ['category', 'select', 'category', EXP_CATS, 'cat_'], ['amount', 'number', 'amount'], ['note', 'text', 'note']] },
   product: { store: 'txns', title: 'addProduct', fields: [['date', 'date', 'date'], ['farmer', 'farmer', 'farmer'], ['item', 'text', 'item'], ['qty', 'number', 'qty'], ['rate', 'number', 'rate']] },
@@ -1204,6 +1235,7 @@ function openForm(kind, rec = {}) {
       <button type="button" class="btn btn-sm btn-danger" data-act="photoClear" aria-label="${esc(t('removePhoto'))}">${ic('trash-2')}</button></div></div>`;
     if (ty === 'select') return `<label>${esc(t(lab))}<select name="${k}">${opts.map(o => `<option value="${o}"${o === v ? ' selected' : ''}>${esc(t(pre + o))}</option>`).join('')}</select></label>`;
     if (ty === 'farmer') return `<label>${esc(t(lab))}<select name="${k}">${farmerOptions(v)}</select></label>`;
+    if (ty === 'email') return `<label>${esc(t(lab))}<input name="${k}" type="email" inputmode="email" autocapitalize="none" spellcheck="false" maxlength="120" value="${esc(v)}" placeholder="name@gmail.com"></label>`;
     const extra = ty === 'number' ? ' inputmode="decimal" step="0.01" min="0" placeholder="0.00"' : ty === 'tel' ? ' inputmode="tel" maxlength="15" autocomplete="off"' : ty === 'date' ? ` max="${today()}"` : ' maxlength="80" autocomplete="off"';
     return `<label>${esc(t(lab))}<input name="${k}" type="${ty}" value="${esc(v)}"${extra}></label>`;
   };
@@ -1221,6 +1253,8 @@ function submitForm(form) {
   if (F.fields.some(f => f[0] === 'date') && !v.date) v.date = today();
   if (kind === 'farmer') {
     if (!v.name) return fail('nameReq', 'name');
+    v.gmail = String(v.gmail || '').trim().toLowerCase();
+    if (v.gmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.gmail)) return fail('gmailBad', 'gmail');
     if (!v.code) v.code = nextCode();
     if (db.farmers.some(f => f.id !== id && String(f.code) === v.code)) return fail('codeUsed', 'code');
   }
@@ -1297,7 +1331,16 @@ const ACT = {
     return authRun(async () => { await Sync.phoneVerify(c); ui.otpFor = ''; });
   },
   otpBack: () => { ui.otpFor = ''; render(); },
-  signOut: async () => { if (await ask({ title: t('signOut'), text: t('signOutConfirm'), ok: t('signOut') })) { Sync.signOut(); render(); } },
+  signOut: async () => {
+    if (!await ask({ title: t('signOut'), text: t('signOutConfirm'), ok: t('signOut') })) return;
+    Sync.signOut(); Store.set(ROLE_KEY, 'none'); Store.remove(SKIP_KEY); ui.start = 'choose'; render();
+  },
+  homeShift: () => { ui.tab = 'entry'; ui.date = today(); ui.session = new Date().getHours() < 13 ? 'M' : 'E'; render(); ACT.shiftPrint(); },
+  roleDairy: () => { Store.set(ROLE_KEY, 'dairy'); ui.start = Sync.signedIn() || Store.get(SKIP_KEY) ? '' : 'signin'; render(); },
+  roleFarmer: () => { Store.set(ROLE_KEY, 'farmer'); location.href = 'farmer.html'; },
+  roleBack: () => { Store.set(ROLE_KEY, 'none'); ui.start = 'choose'; render(); },
+  noAccount: () => { Store.set(ROLE_KEY, 'dairy'); Store.set(SKIP_KEY, '1'); ui.start = ''; ui.tab = 'home'; render(); },
+  startLang: d => { db.settings.lang = d.v; persist(); render(); },
   syncNow: () => Sync.run(true),
   picker: () => {
     openDlg(sheetHead(esc(t('selectFarmer'))) + `<div class="search">${ic('search')}<input id="pSearch" type="search" placeholder="${esc(t('search'))}" aria-label="${esc(t('search'))}"></div><div id="pList" class="picklist">${pickListHtml('')}</div>`);
@@ -1567,6 +1610,7 @@ document.addEventListener('click', e => {
   if (!el) return;
   e.preventDefault();
   if (isStaff() && (!STAFF_OK.has(el.dataset.act) || (el.dataset.act === 'tab' && !STAFF_TABS.includes(el.dataset.v)))) return notify(t('ownerOnly'), 'error');
+  if (ui.start && !['roleDairy', 'roleFarmer', 'roleBack', 'noAccount', 'startLang', 'authGoogle', 'signIn', 'signUp', 'forgot'].includes(el.dataset.act)) return;
   const fn = ACT[el.dataset.act];
   if (fn) Promise.resolve(fn(el.dataset, el)).catch(err => { console.error(err); notify(t('errorGeneric'), 'error'); });
 });
@@ -1628,6 +1672,9 @@ async function restoreFrom(input) {
 /* ---------- render ---------- */
 function render() {
   document.documentElement.lang = db.settings.lang;
+  if (ui.start === 'signin' && Sync.signedIn()) { Store.set(ROLE_KEY, 'dairy'); ui.start = ''; }
+  document.body.classList.toggle('starting', !!ui.start);
+  if (ui.start) { applyTheme(); $('#view').innerHTML = startHtml(); return; }
   const name = db.settings.dairyName || t('app');
   document.title = name;
   $('#logo').innerHTML = brandMark(); $('#logo').classList.toggle('pic', hasLogo());
@@ -1648,6 +1695,7 @@ function render() {
 Store.onFail = () => notify(t('storageFull'), 'error');
 Store.ready.then(() => {
   loadDb();
+  pickStart();
   render();
   if (recovered) notify(t('recovered'), 'error');
   if (lockCfg().owner) showLock();

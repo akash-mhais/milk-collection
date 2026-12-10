@@ -1,6 +1,6 @@
 'use strict';
 /* Farmer page: read-only view of one farmer's own milk, payments and bills.
-   The dairy sends a private link (the part after # is a long secret) and a PIN. Both are needed to read the data. */
+   Two ways in: Google sign-in (the dairy adds the farmer's Gmail), or the dairy's private link plus a PIN. */
 (() => {
   const cfg = typeof SYNC_CONFIG === 'object' && SYNC_CONFIG ? SYNC_CONFIG : {};
   const LS = 'milkFarmer.v1';
@@ -26,7 +26,44 @@
   if (m) { keep(); history.replaceState(null, '', location.pathname); }   // keep the secret out of the address bar
 
   let data = null, offline = false;
-  const ui = { fp: 'thisCycle', tab: 'milk', err: '', busy: false };
+  const ui = { fp: 'thisCycle', tab: 'milk', err: '', busy: false, linkMode: false };
+
+  /* ---------- Google sign-in ---------- */
+  let fa = null, gUser = null, gEntries = null, gReady = false;
+  const standalone = () => matchMedia('(display-mode: standalone)').matches || document.referrer.startsWith('android-app://');
+  function initAuth() {
+    if (typeof firebase === 'undefined' || !cfg.apiKey) { gReady = true; return; }
+    const sameSite = /\.(web\.app|firebaseapp\.com)$/.test(location.hostname);
+    firebase.initializeApp({ apiKey: cfg.apiKey, authDomain: sameSite ? location.hostname : cfg.authDomain, projectId: cfg.projectId, appId: cfg.appId });
+    fa = firebase.auth();
+    if (cfg.emulator) fa.useEmulator(cfg.emulator, { disableWarnings: true });
+    fa.useDeviceLanguage();
+    fa.getRedirectResult().catch(e => { console.error(e); });
+    fa.onAuthStateChanged(async u => { gUser = u; gReady = true; if (u) await loadGoogle(); else { gEntries = null; if (st.mode === 'google') { data = null; } } render(); });
+  }
+  async function googleIn() {
+    const p = new firebase.auth.GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' });
+    if (standalone()) return fa.signInWithRedirect(p);
+    try { await fa.signInWithPopup(p); }
+    catch (e) { if (e && (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment')) return fa.signInWithRedirect(p); if (!/popup-closed|cancelled-popup/.test(e.code || '')) { ui.err = 'authFail'; render(); } }
+  }
+  async function loadGoogle() {
+    ui.busy = true; ui.err = ''; render();
+    try {
+      const tok = await gUser.getIdToken(), key = String(gUser.email || '').toLowerCase().replace(/\./g, ',');
+      const q = cfg.dbQuery || '';
+      const res = await fetch(`${String(cfg.databaseURL || '').replace(/\/$/, '')}/fportal/${encodeURIComponent(key)}.json?${q}auth=${encodeURIComponent(tok)}`, { cache: 'no-store' });
+      const j = res.ok ? await res.json() : null;
+      gEntries = Object.entries(j || {}).map(([k, v]) => ({ k, ...v })).filter(x => x.farmer);
+      const pick = gEntries.find(x => x.k === st.gpick) || (gEntries.length === 1 ? gEntries[0] : null);
+      if (pick) { data = pick; st.mode = 'google'; st.gpick = pick.k; st.cache = pick; offline = false; }
+      else data = null;
+    } catch (e) {
+      console.error(e);
+      if (st.mode === 'google' && st.cache) { data = st.cache; offline = true; } else ui.err = 'syncOffline';
+    }
+    ui.busy = false; keep(); render();
+  }
   const lang = () => (I18N[st.lang] ? st.lang : I18N[data?.lang] ? data.lang : 'en');
   const t = k => (I18N[lang()] || {})[k] ?? I18N.en[k] ?? k;
   const locale = () => ({ en: 'en-IN', hi: 'hi-IN', mr: 'mr-IN', gu: 'gu-IN' }[lang()] || 'en-IN') + '-u-nu-latn';
@@ -140,10 +177,22 @@
     document.title = data ? `${data.farmer.name} · ${data.dairy || t('app')}` : t('farmerLogin');
     $('#fLang').innerHTML = Object.keys(I18N).map(k => `<option value="${k}"${lang() === k ? ' selected' : ''}>${esc(I18N[k]._name)}</option>`).join('');
     let html;
-    if (!st.token) html = `<div class="card auth"><div class="empty"><span class="bubble">${ic('users')}</span><span>${esc(t('noLink'))}</span></div>
+    if (data) html = view();
+    else if (gUser && gEntries && gEntries.length > 1) html = `<div class="card flush"><div class="card-h"><h2>${esc(t('chooseDairy'))}</h2></div><ul class="list">${gEntries.map(x => `<li class="tap" data-act="gpick" data-v="${esc(x.k)}"><span class="stat-ic">${ic('storefront')}</span><div class="grow"><b>${esc(x.dairy || t('app'))}</b><small>#${esc(x.farmer.code)} · ${esc(x.farmer.name)}</small></div>${ic('chevron-right', 'chev')}</li>`).join('')}</ul></div>`;
+    else if (gUser && !data && !ui.busy) html = `<div class="card auth"><div class="empty"><span class="bubble">${ic('info')}</span><span>${esc(t(ui.err || 'noGmailData'))}</span><b class="ink">${esc(gUser.email || '')}</b></div>
+        <p class="note center">${esc(t('noGmailHelp'))}</p>
+        <div class="actions fill"><button class="btn btn-primary" data-act="gload">${ic('refresh-cw')}${esc(t('refresh'))}</button><button class="btn" data-act="logout">${ic('log-out')}${esc(t('logout'))}</button></div></div>`;
+    else if (!data && ui.busy) html = `<div class="card">${empty('refresh-cw', t('syncing'))}</div>`;
+    else if (!st.token && !ui.linkMode) html = `<div class="start fstart"><div class="start-brand"><span class="logo big">${ic('cow')}</span><h1>${esc(t('roleFarmer'))}</h1><p>${esc(t('farmerSignIn'))}</p></div>
+        ${fa ? `<button class="btn btn-lg gbtn" data-act="google">${G_LOGO}${esc(t('withGoogle'))}</button>` : ''}
+        ${ui.err ? `<div class="notice">${ic('triangle-alert')}<span>${esc(t(ui.err))}</span></div>` : ''}
+        <button class="btn btn-lg" data-act="linkMode">${ic('key')}${esc(t('haveLink'))}</button>
+        <div class="start-links"><a class="linkbtn" href="index.html#choose">${ic('storefront')}${esc(t('imDairy'))}</a></div></div>`;
+    else if (!st.token) html = `<div class="card auth"><div class="empty"><span class="bubble">${ic('users')}</span><span>${esc(t('noLink'))}</span></div>
         <form id="linkForm" novalidate><label class="field">${esc(t('pasteLink'))}<input id="link" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="https://…/farmer.html#…"></label>
         ${ui.err ? `<div class="notice">${ic('triangle-alert')}<span>${esc(t(ui.err))}</span></div>` : ''}
-        <button class="btn btn-primary btn-lg">${esc(t('continue'))}</button></form></div>`;
+        <button class="btn btn-primary btn-lg">${esc(t('continue'))}</button>
+        <div class="actions fill"><button type="button" class="btn" data-act="linkBack">${ic('arrow-left')}${esc(t('back'))}</button></div></form></div>`;
     else if (!data) html = `<div class="card auth"><div class="empty"><span class="bubble">${ic('users')}</span><span>${esc(t('enterPin'))}</span></div>
         <form id="pinForm" novalidate><label class="field">${esc(t('pin'))}<input id="pin" class="big" type="password" inputmode="numeric" autocomplete="off" maxlength="8"></label>
         ${ui.err ? `<div class="notice">${ic('triangle-alert')}<span>${esc(t(ui.err))}</span></div>` : ''}
@@ -168,8 +217,13 @@
     const a = el.dataset.act, v = el.dataset.v, d = $('#dlg');
     if (a === 'fp') { ui.fp = v; render(); }
     else if (a === 'tab') { ui.tab = v; render(); }
-    else if (a === 'refresh') load(st.pin);
-    else if (a === 'logout') { st.pin = ''; st.cache = null; data = null; keep(); render(); }
+    else if (a === 'refresh') { if (st.mode === 'google' && gUser) loadGoogle(); else load(st.pin); }
+    else if (a === 'logout') { if (fa && gUser) fa.signOut(); st = { lang: st.lang }; data = null; gEntries = null; ui.linkMode = false; keep(); render(); }
+    else if (a === 'google') { ui.err = ''; googleIn(); }
+    else if (a === 'gload') loadGoogle();
+    else if (a === 'gpick') { const x = (gEntries || []).find(e => e.k === v); if (x) { data = x; st.mode = 'google'; st.gpick = x.k; st.cache = x; keep(); render(); } }
+    else if (a === 'linkMode') { ui.linkMode = true; ui.err = ''; render(); }
+    else if (a === 'linkBack') { ui.linkMode = false; ui.err = ''; render(); }
     else if (a === 'forget') { st = { lang: st.lang }; data = null; ui.err = ''; keep(); render(); }
     else if (a === 'bill') {
       const html = billHtml(data.cycles[+v]);
@@ -182,7 +236,10 @@
   });
   $('#dlg').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 
+  const G_LOGO = '<svg class="glogo" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>';
+  initAuth();
+  if (st.mode === 'google' && st.cache) data = st.cache;
   render();
-  if (st.token && st.pin) load(st.pin);
+  if (st.mode !== 'google' && st.token && st.pin) load(st.pin);
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

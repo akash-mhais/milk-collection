@@ -8,6 +8,8 @@ A milk collection register for small dairies and collection centres. It runs in 
 - CLR to SNF, rate charts scheduled from a date, rate chart paste from Excel, Bluetooth slip printing (experimental)
 - Farmer advances recovered by a manual cut on each bill, feed as its own entry, and a plant account (milk sent, quality, advances taken, payments received)
 - Pay all, bank payment file, send all bills on WhatsApp, loans with instalments, feed stock, dispatch shortage, yearly statement
+- Android app (Trusted Web Activity) with a first screen to choose Dairy or Farmer; dairy and farmers sign in with Google
+- Farmer Google login: the dairy adds the farmer's Gmail, and the farmer sees only their own records
 - Farmer photo, and a separate farmer page where each farmer logs in to see only their own records
 - Farmer profile: search by name, ID or mobile; milk entries, quality averages, account, past bills and bank details
 - Bills for 10-day, 15-day or monthly cycles: milk amount minus advances, deductions and payments
@@ -34,7 +36,7 @@ Upload the whole folder, unchanged, to any static host that serves over HTTPS (N
 
 The live copy at https://akash-mhais.github.io/milk-collection/ is served from the `gh-pages` branch: push every change to both `main` and `gh-pages`.
 
-After changing any file, bump `CACHE` in `sw.js` (for example `milk-collection-v22`) so installed phones pick up the new version.
+After changing any file, bump `CACHE` in `sw.js` (for example `milk-collection-v23`) so installed phones pick up the new version.
 
 ## Where the data lives
 
@@ -68,6 +70,10 @@ git push origin main main:gh-pages  # https://akash-mhais.github.io/milk-collect
 ```
 
 Testing sign-in and sync without touching real accounts: run `firebase emulators:start --only auth,database`, then `python tools/mock_server.py . 8093` and open http://localhost:8093. That server points the app at the emulators.
+
+## Android app
+
+The APK wraps the live site in a Trusted Web Activity (Chrome runs it full screen). The Android project lives outside this repository at `C:\Users\sanji\dev\milk-app-android`, with its signing key in `keystore/` there. `.well-known/assetlinks.json` here must list that key's SHA-256 fingerprint, or the app shows a browser address bar. Build with `gradlew.bat assembleRelease` in that folder.
 
 ## Files
 

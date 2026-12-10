@@ -1,5 +1,5 @@
 // Offline support. Bump CACHE whenever any file below changes, so phones pick up the new version.
-const CACHE = 'milk-collection-v21';
+const CACHE = 'milk-collection-v22';
 const FILES = [
   './', 'index.html', 'farmer.html', 'farmer.js', 'farmer.webmanifest', 'styles.css', 'icons.js', 'i18n.js', 'store.js', 'vendor/firebase-app-compat.js', 'vendor/firebase-auth-compat.js', 'sync-config.js', 'sync.js', 'app.js', 'manifest.json',
   'fonts/inter-latin-wght-normal.woff2', 'fonts/inter-latin-ext-wght-normal.woff2',
