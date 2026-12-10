@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '5.0.0';
+const APP_VERSION = '6.0.0';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -15,6 +15,8 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const num = v => { const n = parseFloat(v); return isFinite(n) ? n : 0; };
 const r2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
 const money = n => (r2(n) < 0 ? '−' : '') + '₹' + Math.abs(r2(n)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/** Big totals in narrow summary cards drop the paise so they fit: ₹61,140 instead of ₹61,140.14. */
+const moneyShort = n => Math.abs(r2(n)) >= 10000 ? money(Math.round(n)).replace(/\.00$/, '') : money(n);
 const minus = n => money(-Math.abs(n) || 0);
 const qtyf = n => r2(n).toFixed(2);
 const sum = (arr, k) => r2(arr.reduce((s, x) => s + num(x[k]), 0));
@@ -344,7 +346,7 @@ const recLine = (kind, x) => kind === 'farmer' ? `${x.code} · ${x.name}`
         : `${fday(x.date)} · ${x.item || x.note || ''} ${money(x.amount || 0)}`;
 
 /* ---------- receipt pictures for WhatsApp (drawn on a canvas, no outside library) ---------- */
-const PIC = { ink: '#10162a', muted: '#667089', line: '#d9dde8', soft: '#f1f3f8', navy: '#101a38', accent: '#2257e6', pos: '#0c7a54', posSoft: '#e2f5ed', warn: '#8f5200' };
+const PIC = { ink: '#15231a', muted: '#5b6b60', line: '#dbe5d6', soft: '#eef4ec', navy: '#0f3d22', accent: '#15803d', pos: '#0f7a3d', posSoft: '#e3f4e8', warn: '#8a5a00' };
 const picFont = (px, w = 500) => `${w} ${px}px Inter, "Noto Sans", "Noto Sans Devanagari", "Noto Sans Gujarati", system-ui, sans-serif`;
 /** Small helper bound to one canvas: text(str, xPos, yPos, size, options). */
 function picPen(x) {
@@ -686,7 +688,7 @@ VIEWS.farmers = () => {
   const bals = db.farmers.map(f => balance(f.id));
   const total = r2(bals.reduce((s, b) => s + Math.max(0, b), 0));
   return `<div class="narrow">
-    <div class="card metrics">${metric(t('farmers'), db.farmers.length)}${isStaff() ? '' : metric(t('totalPayable'), money(total))}</div>
+    <div class="card metrics">${metric(t('farmers'), db.farmers.length)}${isStaff() ? '' : metric(t('totalPayable'), moneyShort(total))}</div>
     <div class="toolbar"><div class="search">${ic('search')}<input id="fSearch" type="search" placeholder="${esc(t('search'))}" value="${esc(ui.search)}" aria-label="${esc(t('search'))}"></div>
       <button class="btn btn-primary" data-act="addFarmer" aria-label="${esc(t('addFarmer'))}">${ic('user-plus')}<span>${esc(t('addFarmer'))}</span></button></div>
     <div class="chips">${chipBtn('fFilter', 'all', `${t('all')} ${db.farmers.length}`, ui.fFilter === 'all')}${chipBtn('fFilter', 'pay', `${t('payable')} ${bals.filter(b => b > 0).length}`, ui.fFilter === 'pay')}${chipBtn('fFilter', 'owes', `${t('farmerOwes')} ${bals.filter(b => b < 0).length}`, ui.fFilter === 'owes')}</div>
@@ -805,8 +807,8 @@ VIEWS.bills = () => {
     <div class="row2 last0"><label>${esc(t('from'))}<input type="date" id="bFrom" value="${ui.billFrom}"></label>
       <label>${esc(t('to'))}<input type="date" id="bTo" value="${ui.billTo}"></label></div>
   </div>
-  <div class="card metrics three">${metric(t('litres'), qtyf(sum(bills, 'litres')) + ' L')}${metric(t('milkAmt'), money(sum(bills, 'milkAmt')))}${metric(t('netPayable'), money(bills.reduce((s, b) => s + Math.max(0, b.net), 0)))}</div>
-  <div class="card metrics three">${metric(t('advOutTotal'), money(sum(bills, 'advLeft')))}${metric(t('feedOutTotal'), money(sum(bills, 'feedLeft')))}${metric(t('cutTotal'), money(sum(bills, 'cut') + sum(bills, 'fcut')))}</div>
+  <div class="card metrics three">${metric(t('litres'), qtyf(sum(bills, 'litres')) + ' L')}${metric(t('milkAmt'), moneyShort(sum(bills, 'milkAmt')))}${metric(t('netPayable'), moneyShort(bills.reduce((s, b) => s + Math.max(0, b.net), 0)))}</div>
+  <div class="card metrics three">${metric(t('advOutTotal'), moneyShort(sum(bills, 'advLeft')))}${metric(t('feedOutTotal'), moneyShort(sum(bills, 'feedLeft')))}${metric(t('cutTotal'), moneyShort(sum(bills, 'cut') + sum(bills, 'fcut')))}</div>
   ${bills.length ? `<div class="toolbar"><span class="grow muted small">${bills.length} ${esc(t('farmers'))}</span><button class="btn btn-sm btn-primary" data-act="payAll">${ic('banknote')}${esc(t('payAll'))}</button><button class="btn btn-sm" data-act="waAll">${ic('send')}${esc(t('sendAll'))}</button><button class="btn btn-sm" data-act="bankCsv">${ic('bank')}${esc(t('bankFile'))}</button><button class="btn btn-sm" data-act="payRegister">${ic('list-checks')}${esc(t('payRegister'))}</button><button class="btn btn-sm" data-act="printAll">${ic('printer')}${esc(t('printAll'))}</button></div>` : ''}
   <div class="card flush">${bills.length ? `<ul class="list">${bills.map(b => `
     <li class="billrow"><div class="brow" data-act="viewBill" data-id="${b.f.id}">${avatar(b.f)}
@@ -1142,7 +1144,7 @@ function applyTheme() {
   const th = db.settings.theme || 'auto';
   document.documentElement.dataset.theme = th;
   const dark = th === 'dark' || (th === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
-  $('meta[name=theme-color]').content = dark ? '#0b111d' : '#f4f5f8';
+  $('meta[name=theme-color]').content = dark ? '#0d1510' : '#f5f7f2';
   return dark;
 }
 function updateEntry(autoRate = true) {

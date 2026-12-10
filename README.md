@@ -36,7 +36,7 @@ Upload the whole folder, unchanged, to any static host that serves over HTTPS (N
 
 The live copy at https://akash-mhais.github.io/milk-collection/ is served from the `gh-pages` branch: push every change to both `main` and `gh-pages`.
 
-After changing any file, bump `CACHE` in `sw.js` (for example `milk-collection-v23`) so installed phones pick up the new version.
+After changing any file, bump `CACHE` in `sw.js` (for example `milk-collection-v24`) so installed phones pick up the new version.
 
 ## Where the data lives
 
@@ -93,6 +93,7 @@ The APK wraps the live site in a Trusted Web Activity (Chrome runs it full scree
 
 ## Credits
 
+- Design system: colours, spacing and touch sizes chosen with the UI/UX Pro Max skill (agriculture profile: earth green and harvest gold, minimal and flat, 4/8 spacing, 48dp targets)
 - Icons: [Phosphor Icons](https://phosphoricons.com), MIT License (`licenses/PHOSPHOR-LICENSE.txt`)
 - Sign-in: [Firebase JavaScript SDK](https://firebase.google.com), Apache License 2.0 (`licenses/FIREBASE-LICENSE.txt`)
 - Typeface: [Inter](https://rsms.me/inter/), SIL Open Font License 1.1 (`licenses/INTER-LICENSE.txt`)
