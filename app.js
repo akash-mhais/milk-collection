@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '6.0.0';
+const APP_VERSION = '7.0.0';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -346,8 +346,8 @@ const recLine = (kind, x) => kind === 'farmer' ? `${x.code} · ${x.name}`
         : `${fday(x.date)} · ${x.item || x.note || ''} ${money(x.amount || 0)}`;
 
 /* ---------- receipt pictures for WhatsApp (drawn on a canvas, no outside library) ---------- */
-const PIC = { ink: '#15231a', muted: '#5b6b60', line: '#dbe5d6', soft: '#eef4ec', navy: '#0f3d22', accent: '#15803d', pos: '#0f7a3d', posSoft: '#e3f4e8', warn: '#8a5a00' };
-const picFont = (px, w = 500) => `${w} ${px}px Inter, "Noto Sans", "Noto Sans Devanagari", "Noto Sans Gujarati", system-ui, sans-serif`;
+const PIC = { ink: '#0f172a', muted: '#64748b', line: '#dbe3ee', soft: '#eef2f7', navy: '#0f172a', accent: '#0369a1', pos: '#047857', posSoft: '#ecfdf5', warn: '#854d0e' };
+const picFont = (px, w = 500) => `${w} ${px}px Poppins, "Hind Vadodara", Hind, "Noto Sans", "Noto Sans Devanagari", "Noto Sans Gujarati", system-ui, sans-serif`;
 /** Small helper bound to one canvas: text(str, xPos, yPos, size, options). */
 function picPen(x) {
   return (str, xp, yp, px, { w = 500, color = PIC.ink, align = 'left', max } = {}) => {
@@ -603,23 +603,27 @@ VIEWS.home = () => {
   const pend = pendingFor(td, sess), recent = db.milk.slice(-4).reverse();
   const [cf, ct] = cyclePeriod(), due = isStaff() ? [] : billsFor(cf, ct).filter(b => b.net > 0);
   const act = (icon, label, a, v, extra = '') => `<button class="qa" data-act="${a}"${v ? ` data-v="${v}"` : ''}${extra}><span class="stat-ic">${ic(icon)}</span><span>${esc(label)}</span></button>`;
+  const hr = new Date().getHours(), osess = sess === 'M' ? 'E' : 'M';
+  const sq = (icon, label, a2, v, extra = '') => `<button class="bt sq" data-act="${a2}"${v ? ` data-v="${v}"` : ''}${extra}><span class="stat-ic">${ic(icon)}</span><span>${esc(label)}</span></button>`;
+  const poured = new Set(sl.map(m => m.farmer)).size;
   return `${backupNotice()}${signInNotice()}
   <div class="dash"><div>
-    <section class="hero">
-      <div class="hero-top"><span>${ic(sess === 'M' ? 'sun' : 'moon')} ${esc(sessName(sess))} · ${esc(fday(td))}</span><span class="num">${new Set(sl.map(m => m.farmer)).size} / ${active} ${esc(t('farmers'))}</span></div>
-      <div class="hero-main"><b class="num">${qtyf(sum(sl, 'qty'))}<small> L</small></b><span class="num">${money(sum(sl, 'amount'))}</span></div>
-      <div class="hero-mini"><span>${esc(t('avgFat'))} <b class="num">${avgFat}</b></span><span>${esc(sessName(sess === 'M' ? 'E' : 'M'))} <b class="num">${qtyf(sum(other, 'qty'))} L</b></span><span>${esc(t('today'))} <b class="num">${qtyf(sum(tl, 'qty'))} L</b></span></div>
-      <button class="btn btn-hero" data-act="tab" data-v="entry">${ic('plus')}${esc(t('startEntry'))}</button>
-    </section>
-    <div class="qgrid">
-      ${act('users', t('findFarmer'), 'tab', 'farmers')}
-      ${isStaff() ? '' : act('receipt-text', t('billsPay'), 'tab', 'bills')}
-      ${isStaff() ? '' : act('hand-coins', t('addTxn'), 'addRec', '', ' data-kind="txn"')}
-      ${isStaff() ? '' : act('package', t('addProduct'), 'addRec', '', ' data-kind="product"')}
-      ${isStaff() ? '' : act('truck', t('plantAcct'), 'page', 'plant')}
-      ${act('printer', t('shiftReport'), 'homeShift')}
+    <div class="greet"><small>${esc(t(hr < 12 ? 'goodMorning' : hr < 17 ? 'goodAfternoon' : 'goodEvening'))}</small><b>${esc(db.settings.dairyName || t('app'))}</b></div>
+    <div class="bento">
+      <section class="bt big"><span class="k">${ic(sess === 'M' ? 'sun' : 'moon')}${esc(sessName(sess))} · ${esc(fday(td))}</span>
+        <b class="n num">${qtyf(sum(sl, 'qty'))}<small> L</small></b><span class="s num">${money(sum(sl, 'amount'))} · ${poured} / ${active} ${esc(t('farmers'))}</span>
+        <i class="pr"><i style="width:${active ? Math.min(100, Math.round(poured / active * 100)) : 0}%"></i></i></section>
+      <div class="bt"><span class="k">${ic('droplet')}${esc(t('avgFat'))}</span><b class="m num">${avgFat}</b></div>
+      <div class="bt"><span class="k">${ic(osess === 'M' ? 'sun' : 'moon')}${esc(sessName(osess))}</span><b class="m num">${qtyf(sum(other, 'qty'))} L</b></div>
+      ${due.length ? `<button class="bt wide pay" data-act="tab" data-v="bills"><span class="grow"><span class="k">${ic('wallet')}${esc(t('dueThisCycle'))}</span><b class="m num">${moneyShort(sum(due, 'net'))}</b><span class="s">${due.length} ${esc(t('farmers'))} · ${esc(fday(cf))} – ${esc(fday(ct))}</span></span>${ic('chevron-right', 'chev')}</button>` : ''}
+      <button class="bt wide cta" data-act="tab" data-v="entry">${ic('plus')}<span>${esc(t('startEntry'))}</span></button>
+      ${sq('users', t('farmers'), 'tab', 'farmers')}
+      ${isStaff() ? '' : sq('receipt-text', t('bills'), 'tab', 'bills')}
+      ${isStaff() ? '' : sq('hand-coins', t('s_advance'), 'addRec', '', ' data-kind="txn"')}
+      ${isStaff() ? '' : sq('package', t('s_feed'), 'addRec', '', ' data-kind="product"')}
+      ${isStaff() ? '' : sq('truck', t('plantAcct'), 'page', 'plant')}
+      ${sq('printer', t('shiftReport'), 'homeShift')}
     </div>
-    ${due.length ? `<button class="card duecard" data-act="tab" data-v="bills"><span class="stat-ic">${ic('wallet')}</span><span class="grow"><span class="lbl">${esc(t('dueThisCycle'))} · ${esc(fday(cf))} – ${esc(fday(ct))}</span><b class="num">${money(sum(due, 'net'))}</b><small>${due.length} ${esc(t('farmers'))}</small></span>${ic('chevron-right', 'chev')}</button>` : ''}
   </div><div>
     <div class="card"><div class="card-h"><h2>${esc(t('pending'))} · ${esc(sessName(sess))}</h2><span class="num">${pend.length}</span></div>${pendingHtml(pend, 12)}</div>
     <div class="card"><div class="card-h"><h2>${esc(t('last7'))}</h2></div>${chart(addDays(td, -6), td)}</div>
@@ -1144,7 +1148,7 @@ function applyTheme() {
   const th = db.settings.theme || 'auto';
   document.documentElement.dataset.theme = th;
   const dark = th === 'dark' || (th === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
-  $('meta[name=theme-color]').content = dark ? '#0d1510' : '#f5f7f2';
+  $('meta[name=theme-color]').content = dark ? '#0b1220' : '#f7f9fc';
   return dark;
 }
 function updateEntry(autoRate = true) {
