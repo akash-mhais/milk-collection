@@ -34,7 +34,7 @@ Upload the whole folder, unchanged, to any static host that serves over HTTPS (N
 
 The live copy at https://akash-mhais.github.io/milk-collection/ is served from the `gh-pages` branch: push every change to both `main` and `gh-pages`.
 
-After changing any file, bump `CACHE` in `sw.js` (for example `milk-collection-v21`) so installed phones pick up the new version.
+After changing any file, bump `CACHE` in `sw.js` (for example `milk-collection-v22`) so installed phones pick up the new version.
 
 ## Where the data lives
 
@@ -46,7 +46,7 @@ All data is stored in the browser on the device that entered it (IndexedDB, thro
 
 ## Accounts and cloud sync
 
-The app is connected to the Firebase project `milk-register-c689aa` (settings in `sync-config.js`). Signing in is optional: without it the app stays offline-only on one phone.
+The app is connected to the Firebase project `milk-register-54b35d` (settings in `sync-config.js`). Signing in is optional: without it the app stays offline-only on one phone.
 
 - **Sign-in methods:** Google, email and password, and mobile number with OTP. Google, mobile and email each open a separate account, so a dairy must use the same method on every phone.
 - **Mobile number sign-in is switched off** (`phone: false`). To turn it on: put the Firebase project on the Blaze plan, enable the Phone provider under Authentication > Sign-in method, set `phone: true`, and publish.
@@ -62,7 +62,7 @@ Farmer logins:
 Publishing:
 
 ```
-firebase deploy --only hosting      # https://milk-register-c689aa.web.app
+firebase deploy --only hosting      # https://milk-register-54b35d.web.app
 firebase deploy --only database     # security rules (after any change to database.rules.json)
 git push origin main main:gh-pages  # https://akash-mhais.github.io/milk-collection/
 ```

@@ -9,8 +9,8 @@ USERS = {}      # email -> {pw, uid}
 TOKENS = {}     # token -> uid
 DATA = {}       # tree
 FAIL = {'patch': 0}
-CONFIG = ("const SYNC_CONFIG = { apiKey: 'test-key', authDomain: 'localhost', projectId: 'milk-register-c689aa', appId: 'test', "
-          "databaseURL: 'http://127.0.0.1:9000', dbQuery: 'ns=milk-register-c689aa-default-rtdb&', emulator: 'http://127.0.0.1:9099', phone: true };\n")
+CONFIG = ("const SYNC_CONFIG = { apiKey: 'test-key', authDomain: 'localhost', projectId: 'milk-register-54b35d', appId: 'test', "
+          "databaseURL: 'http://127.0.0.1:9000', dbQuery: 'ns=milk-register-54b35d-default-rtdb&', emulator: 'http://127.0.0.1:9099', phone: true };\n")
 EMU = "http://127.0.0.1:9099 http://127.0.0.1:9000 http://localhost:9099"
 
 def prune(node):

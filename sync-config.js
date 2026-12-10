@@ -2,10 +2,10 @@
    These values identify the project and are safe to publish; the database rules protect the data.
    Set phone to true only after the Phone sign-in provider is enabled in the Firebase console. */
 const SYNC_CONFIG = {
-  apiKey: 'AIzaSyAukuoo1i2ce7MuxA54u0PXl62aboIDW-M',
-  authDomain: 'milk-register-c689aa.firebaseapp.com',
-  projectId: 'milk-register-c689aa',
-  appId: '1:870614384820:web:5d2ffe43f8f98900e297e1',
-  databaseURL: 'https://milk-register-c689aa-default-rtdb.asia-southeast1.firebasedatabase.app',
+  apiKey: 'AIzaSyA0a3DToUHoV5Q35eq3nXAuXOGQP7Ch8G4',
+  authDomain: 'milk-register-54b35d.firebaseapp.com',
+  projectId: 'milk-register-54b35d',
+  appId: '1:229495842252:web:c6403e735a81802298e969',
+  databaseURL: 'https://milk-register-54b35d-default-rtdb.asia-southeast1.firebasedatabase.app',
   phone: false
 };
