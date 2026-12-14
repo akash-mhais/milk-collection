@@ -92,7 +92,14 @@ const Sync = (() => {
   const emailIn = (email, pw) => fa.signInWithEmailAndPassword(email, pw);
   const emailUp = (email, pw) => fa.createUserWithEmailAndPassword(email, pw);
   const sendReset = email => fa.sendPasswordResetEmail(email);
+  // Inside the Android app Google sign-in is done by the phone itself, which hands back an ID token.
+  const nativeGoogle = () => new Promise((res, rej) => {
+    window.milkGoogleToken = tok => fa.signInWithCredential(firebase.auth.GoogleAuthProvider.credential(tok)).then(res, rej);
+    window.milkGoogleError = code => rej({ code: code === 'cancel' ? 'auth/popup-closed-by-user' : 'auth/native-' + code });
+    window.MilkNative.googleSignIn();
+  });
   async function google() {
+    if (window.MilkNative) return nativeGoogle();
     const p = new firebase.auth.GoogleAuthProvider();
     p.setCustomParameters({ prompt: 'select_account' });
     // In the installed app a pop-up window is not available, so go through a full-page redirect.

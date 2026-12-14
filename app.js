@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '8.2.0';
+const APP_VERSION = '8.3.0';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -454,6 +454,7 @@ function slipCanvas(m, logo) {
 /** Send a picture through the phone's share sheet (WhatsApp, etc.). Where a browser cannot share files, save it and open the chat. */
 async function sharePicture(canvas, name, phone, text) {
   const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
+  if (window.MilkNative) { window.MilkNative.shareFile(name, 'image/png', await b64(blob), ''); return; }   // Android app opens the share sheet
   const file = new File([blob], name, { type: 'image/png' });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try { await navigator.share({ files: [file], title: name }); } catch (e) { if (e.name !== 'AbortError') { console.error(e); notify(t('errorGeneric'), 'error'); } }
@@ -522,7 +523,9 @@ function ask({ title, text = '', ok, danger = false, require = '' }) {
 }
 const confirmDelete = () => ask({ title: t('confirmDel'), ok: t('delete'), danger: true });
 
+const b64 = blob => new Promise(res => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.readAsDataURL(blob); });
 function download(name, text, type) {
+  if (window.MilkNative) { b64(new Blob([text], { type })).then(d => window.MilkNative.saveFile(name, String(type).split(';')[0], d)); return; }   // Android app saves to Downloads
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type }));
   a.download = name; document.body.appendChild(a); a.click(); a.remove();
@@ -537,7 +540,15 @@ function whatsapp(phone, text) {
   if (p.length === 10) p = '91' + p;
   window.open('https://wa.me/' + p + '?text=' + encodeURIComponent(text), '_blank', 'noopener');
 }
-function printHtml(html) { $('#print').innerHTML = html; window.print(); }
+function printHtml(html) { $('#print').innerHTML = html; if (window.MilkNative) window.MilkNative.print(); else window.print(); }
+// Android back button: close what is open, then go Home; false lets the app go to the background.
+window.milkBack = () => {
+  if ($('#ask').open) { $('#ask').close(); return true; }
+  if ($('#dlg').open) { closeDlg(); return true; }
+  if (ui.start || !$('#lock').hidden) return false;
+  if (ui.tab !== 'home' || ui.farmer) { ACT.tab({ v: 'home' }); return true; }
+  return false;
+};
 
 const farmerOptions = sel => `<option value="">${esc(t('selectFarmer'))}</option>` +
   [...db.farmers].sort(codeSort).map(f => `<option value="${f.id}"${f.id === sel ? ' selected' : ''}>${esc(farmerLabel(f))}</option>`).join('');
