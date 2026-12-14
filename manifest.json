@@ -1,6 +1,6 @@
 {
-  "name": "Milk Collection",
-  "short_name": "Milk",
+  "name": "My Dairy",
+  "short_name": "My Dairy",
   "description": "Milk collection register for dairies: daily entries, automatic rates, farmer bills and accounts.",
   "id": "./",
   "start_url": "./",
