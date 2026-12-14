@@ -65,7 +65,7 @@ const I18N = {
   hi: {
     _name: 'हिन्दी',
     storageFull: 'सेव नहीं हो सका: स्टोरेज भर गया है। अभी बैकअप डाउनलोड करें।', errorGeneric: 'कुछ गड़बड़ हुई। कृपया फिर कोशिश करें।', recovered: 'डेटा आज सुबह की सुरक्षा कॉपी से वापस लाया गया। कृपया आज की एंट्री जांच लें।', today: 'आज',
-    app: 'मेरी डेयरी', entry: 'एंट्री', farmers: 'किसान', bills: 'बिल', accounts: 'खाता', more: 'अन्य',
+    app: 'My Dairy', entry: 'एंट्री', farmers: 'किसान', bills: 'बिल', accounts: 'खाता', more: 'अन्य',
     date: 'तारीख', morning: 'सुबह', evening: 'शाम', code: 'कोड', farmer: 'किसान', selectFarmer: 'किसान चुनें',
     litres: 'लीटर', fat: 'फैट', snf: 'SNF', rate: 'दर', amount: 'रकम',
     save: 'सेव करें', update: 'अपडेट करें', cancel: 'रद्द करें', delete: 'हटाएं', edit: 'बदलें', close: 'बंद करें', print: 'प्रिंट',
@@ -126,7 +126,7 @@ const I18N = {
   mr: {
     _name: 'मराठी',
     storageFull: 'सेव्ह झाले नाही: स्टोरेज भरले आहे. आत्ताच बॅकअप डाउनलोड करा.', errorGeneric: 'काहीतरी चुकले. कृपया पुन्हा प्रयत्न करा.', recovered: 'डेटा आज सकाळच्या सुरक्षा प्रतीतून परत आणला. कृपया आजच्या नोंदी तपासा.', today: 'आज',
-    app: 'माझी डेअरी', entry: 'नोंद', farmers: 'शेतकरी', bills: 'बिल', accounts: 'खाते', more: 'इतर',
+    app: 'My Dairy', entry: 'नोंद', farmers: 'शेतकरी', bills: 'बिल', accounts: 'खाते', more: 'इतर',
     date: 'तारीख', morning: 'सकाळ', evening: 'संध्याकाळ', code: 'कोड', farmer: 'शेतकरी', selectFarmer: 'शेतकरी निवडा',
     litres: 'लिटर', fat: 'फॅट', snf: 'SNF', rate: 'दर', amount: 'रक्कम',
     save: 'सेव्ह करा', update: 'अपडेट करा', cancel: 'रद्द करा', delete: 'काढून टाका', edit: 'बदला', close: 'बंद करा', print: 'प्रिंट',
@@ -187,7 +187,7 @@ const I18N = {
   gu: {
     _name: 'ગુજરાતી',
     storageFull: 'સેવ ન થયું: સ્ટોરેજ ભરાઈ ગયું છે. હમણાં બેકઅપ ડાઉનલોડ કરો.', errorGeneric: 'કંઈક ખોટું થયું. ફરી પ્રયત્ન કરો.', recovered: 'ડેટા આજ સવારની સુરક્ષા નકલમાંથી પાછો લાવ્યો. આજની એન્ટ્રીઓ તપાસી લો.', today: 'આજે',
-    app: 'મારી ડેરી', entry: 'એન્ટ્રી', farmers: 'ખેડૂતો', bills: 'બિલ', accounts: 'ખાતું', more: 'વધુ',
+    app: 'My Dairy', entry: 'એન્ટ્રી', farmers: 'ખેડૂતો', bills: 'બિલ', accounts: 'ખાતું', more: 'વધુ',
     date: 'તારીખ', morning: 'સવાર', evening: 'સાંજ', code: 'કોડ', farmer: 'ખેડૂત', selectFarmer: 'ખેડૂત પસંદ કરો',
     litres: 'લિટર', fat: 'ફેટ', snf: 'SNF', rate: 'ભાવ', amount: 'રકમ',
     save: 'સેવ કરો', update: 'અપડેટ કરો', cancel: 'રદ કરો', delete: 'કાઢી નાખો', edit: 'ફેરફાર', close: 'બંધ કરો', print: 'પ્રિન્ટ',
