@@ -149,25 +149,31 @@
     if (ui.tab === 'milk') body = `<div class="card flush">${ms.length ? `<ul class="list">${ms.map(x => `<li><span class="code">${ic(x.s === 'M' ? 'sun' : 'moon')}</span>
         <div class="grow"><b>${esc(fday(x.d))} · ${esc(sess(x.s))}</b><small class="num">${esc(t('fat'))} ${esc(x.f || '–')} · ${esc(t('snf'))} ${esc(x.n || '–')} · ${money(x.r)}</small></div>
         <div class="amt"><span class="num">${qtyf(x.q)} L</span><small class="num">${money(x.a)}</small></div></li>`).join('')}</ul>` : empty('milk', t('noEntries'))}</div>`;
-    else if (ui.tab === 'account') body = `<div class="card flush">${ts.length ? `<ul class="list">${ts.map(x => `<li><div class="grow"><b>${esc(t('s_' + x.t))}</b><small>${esc(fday(x.d))}${x.n ? ' · ' + esc(x.n) : ''}</small></div>
-        <div class="amt num${x.t === 'bonus' || x.t === 'advance' || x.t === 'feed' ? '' : ' neg'}">${x.t === 'bonus' ? '+' : x.t === 'advance' || x.t === 'feed' ? '' : '−'}${money(x.a)}</div></li>`).join('')}</ul>` : empty('hand-coins', t('noEntries'))}</div>`;
+    else if (ui.tab === 'account') body = `<div class="card flush">${ts.length ? `<ul class="list">${ts.map(x => `<li><span class="code">${ic(x.t === 'feed' || x.t === 'feedcut' ? 'package' : x.t === 'payment' ? 'wallet' : 'hand-coins')}</span><div class="grow"><b>${esc(t('s_' + x.t))}</b><small>${esc(fday(x.d))}${x.n ? ' · ' + esc(x.n) : ''}</small></div>
+        <div class="amt num${x.t === 'bonus' ? ' pos' : x.t === 'advance' || x.t === 'feed' ? '' : ' neg'}">${x.t === 'bonus' ? '+' : x.t === 'advance' || x.t === 'feed' ? '' : '−'}${money(x.a)}</div></li>`).join('')}</ul>` : empty('hand-coins', t('noEntries'))}</div>`;
     else body = `<div class="card flush">${(data.cycles || []).length ? `<ul class="list">${data.cycles.map((c, i) => `<li class="tap" data-act="bill" data-v="${i}"><span class="stat-ic">${ic('receipt-text')}</span>
         <div class="grow"><b>${esc(fday(c.from))} – ${esc(fdate(c.to))}</b><small class="num">${qtyf(c.litres)} L · ${money(c.milk)}</small></div>
         <div class="amt"><span class="num${c.net < 0 ? ' neg' : ''}">${money(Math.abs(c.net))}</span><span class="pill ${c.net > 0 ? 'due' : c.net < 0 ? 'neg' : 'ok'}">${esc(t(c.net > 0 ? 'due' : c.net < 0 ? 'farmerOwes' : 'paid'))}</span></div>${ic('chevron-right', 'chev')}</li>`).join('')}</ul>` : empty('receipt-text', t('noBills'))}</div>`;
     const chip = k => `<button class="chip${ui.fp === k ? ' on' : ''}" data-act="fp" data-v="${k}">${esc(t(k))}</button>`;
-    const tab = (k, l) => `<button data-act="tab" data-v="${k}" class="${ui.tab === k ? 'on' : ''}">${esc(t(l))}</button>`;
+    const tab = (k, l, icon) => `<button data-act="tab" data-v="${k}" class="${ui.tab === k ? 'on' : ''}" aria-pressed="${ui.tab === k}">${ic(icon)}<span>${esc(t(l))}</span></button>`;
+    const mt = (icon, label, value) => `<div class="mt"><span class="stat-ic">${ic(icon)}</span><span class="l">${esc(label)}</span><b class="num">${value}</b></div>`;
+    const sm = (label, value) => `<div class="mt sm"><span class="l">${esc(label)}</span><b class="num">${value}</b></div>`;
+    const m0 = n => { const v = r2(num(n)); return Number.isInteger(v) ? '₹' + v.toLocaleString('en-IN') : money(v); };
+    const upd = new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(num(data.updated)));
     return `${offline ? `<div class="notice">${ic('cloud-off')}<span>${esc(t('syncOffline'))}</span></div>` : ''}
-      <div class="card"><div class="prof-h">${avatar(f)}<div class="grow"><h2>${esc(f.name)}</h2><small><span class="num">#${esc(f.code)}</span>${esc([t(f.type || 'cow'), f.village].filter(Boolean).map(x => ' · ' + x).join(''))}</small></div></div>
-        <div class="balance"><span class="lbl">${esc(t(bal < 0 ? 'youOwe' : 'toReceive'))}</span><b class="num${bal < 0 ? ' neg' : ''}">${money(Math.abs(bal))}</b>
-          ${num(data.advance) > 0 ? `<span class="small">${esc(t('advLeft'))}: <b class="num">${money(data.advance)}</b></span>` : ''}
-          ${num(data.feedDue) > 0 ? `<span class="small">${esc(t('feedLeft'))}: <b class="num">${money(data.feedDue)}</b></span>` : ''}
-          <span class="muted small">${esc(t('updatedAt'))}: ${esc(new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(num(data.updated))))}</span></div>
-        <div class="actions top0"><button class="btn btn-sm btn-primary" data-act="refresh">${ic('refresh-cw')}${esc(t('refresh'))}</button><button class="btn btn-sm" data-act="logout">${ic('log-out')}${esc(t('logout'))}</button></div></div>
+      <div class="fhi">${avatar(f)}<div class="grow"><b>${esc(f.name)}</b><small><span class="num">#${esc(f.code)}</span>${esc([t(f.type || 'cow'), f.village].filter(Boolean).map(x => ' · ' + x).join(''))}</small></div>
+        <button class="btn btn-icon" data-act="refresh" aria-label="${esc(t('refresh'))}">${ic('refresh-cw')}</button><button class="btn btn-icon" data-act="logout" aria-label="${esc(t('logout'))}">${ic('log-out')}</button></div>
+      <section class="wallet">
+        <div class="wl"><span class="k">${ic('wallet')}${esc(t(bal < 0 ? 'youOwe' : 'toReceive'))}</span>
+          <small>${esc(t('updatedAt'))}: ${esc(upd)}</small>
+          <b class="n md num${bal < 0 ? ' neg' : ''}">${money(Math.abs(bal))}</b></div>
+        <div class="wacts">${tab('milk', 'milkEntries', 'milk')}${tab('account', 'accountTab', 'hand-coins')}${tab('bills', 'bills', 'receipt-text')}</div>
+      </section>
+      <div class="mts">${mt('hand-coins', t('advLeft'), m0(data.advance))}${mt('package', t('feedLeft'), m0(data.feedDue))}${mt('droplet', t('litres'), qtyf(litres) + ' L')}</div>
       <div class="chips">${chip('thisCycle')}${chip('lastCycle')}${chip('thisMonth')}${chip('last90')}</div>
-      <div class="card metrics three">${metric(t('litres'), qtyf(litres) + ' L')}${metric(t('milkAmt'), money(amt))}${metric(t('daysPoured'), new Set(ms.map(x => x.d)).size)}</div>
-      <div class="card metrics three">${metric(t('avgFat'), wavg(ms, 'f') || '–')}${metric(t('avgSnf'), wavg(ms, 'n') || '–')}${metric(t('avgRate'), litres ? money(amt / litres) : '–')}</div>
-      <div class="card"><div class="card-h"><h2>${esc(t('last14'))}</h2></div>${chart(data.milk || [])}</div>
-      <div class="seg" role="group">${tab('milk', 'milkEntries')}${tab('account', 'accountTab')}${tab('bills', 'bills')}</div>${body}`;
+      ${ui.tab === 'milk' ? `<div class="mts">${sm(t('milkAmt'), money(amt))}${sm(t('daysPoured'), new Set(ms.map(x => x.d)).size)}${sm(t('avgRate'), litres ? money(amt / litres) : '–')}${sm(t('avgFat'), wavg(ms, 'f') || '–')}${sm(t('avgSnf'), wavg(ms, 'n') || '–')}${sm(t('milkEntries'), ms.length)}</div>
+      <div class="card"><div class="card-h"><h2>${esc(t('last14'))}</h2></div>${chart(data.milk || [])}</div>` : ''}
+      <div class="sec-h"><span>${esc(t(ui.tab === 'milk' ? 'milkEntries' : ui.tab === 'account' ? 'accountTab' : 'bills'))}</span></div>${body}`;
   }
 
   function render() {

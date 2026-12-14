@@ -653,6 +653,24 @@ input:focus,select:focus,.pickbtn:focus-visible{border-color:var(--accent);box-s
 .sc:active .stat-ic{background:var(--sunken)}
 .sc>span:last-child{max-width:100%;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 
+.fhi{display:flex;align-items:center;gap:10px;margin:0 2px 14px}
+.fhi .avatar{width:46px;height:46px;flex:none;font-size:15px}
+.fhi b{display:block;font:500 17px/1.25 var(--fh);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fhi small{display:block;font-size:13px;line-height:1.3;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fhi .grow{min-width:0}
+.fhi .btn-icon{border:0;border-radius:50%;box-shadow:var(--shadow)}
+.wl .n{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.wl .n.md{font-size:40px;margin:4px 0 2px}
+.wl .n.neg{color:#a3121f}
+.wacts button.on{color:var(--ink);font-weight:600}
+.wacts button.on .ic{color:var(--ink)}
+.wacts button.on span{box-shadow:0 2px 0 var(--ink)}
+.mt.sm{min-height:0;padding:11px 12px}
+.mt.sm span.l{margin-top:0}
+.mt.sm b{font-size:16px}
+.list .amt.pos,.amt .pos{color:var(--pos)}
+.list .code .ic{width:20px;height:20px}
+
 /* milk entry: one white card, grey fields, lemon amount, black Save */
 .entry{border-radius:30px;padding:14px}
 .entry .datenav input{border:0;background:var(--sunken);font-family:var(--fh);font-weight:500;border-radius:999px}
