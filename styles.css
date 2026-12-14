@@ -669,6 +669,16 @@ input:focus,select:focus,.pickbtn:focus-visible{border-color:var(--accent);box-s
 .entry .last{border-radius:14px;background:var(--sunken)}
 .entry #eSave{min-height:58px;font-size:17px}
 
+.ic.ln{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.entry label.kp-on{border-color:var(--accent)!important;background:var(--surface)!important}
+.keypad{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:4px}
+.keypad button{display:grid;place-items:center;min-height:50px;border:0;border-radius:16px;background:var(--sunken);color:var(--ink);font:500 21px var(--fh);touch-action:manipulation;user-select:none;-webkit-user-select:none;transition:background .1s}
+.keypad button:active{background:var(--line2)}
+.keypad button .ic{width:24px;height:24px}
+.keypad .nx{grid-row:span 2;align-content:center;gap:2px;background:var(--butter);color:#131514;font-size:14px}
+.keypad #eSave{grid-column:span 2;display:inline-flex;width:auto;min-height:50px;border-radius:16px;background:var(--accent);color:var(--on-accent);font-size:16px;padding:0 6px}
+.keypad #eSave .ic{width:20px;height:20px}
+
 /* floating round tab buttons (phones) */
 #nav{left:50%;right:auto;transform:translateX(-50%);bottom:calc(12px + env(safe-area-inset-bottom));width:max-content;max-width:calc(100vw - 16px);height:54px;gap:8px;padding:0;border:0;background:none}
 #nav button{flex:none;flex-direction:row;gap:7px;width:54px;height:54px;padding:0;border-radius:999px;background:var(--surface);color:var(--ink);box-shadow:0 6px 18px rgba(20,45,32,.16);font-size:13.5px;font-weight:500;transition:background .18s var(--ease),color .18s var(--ease)}

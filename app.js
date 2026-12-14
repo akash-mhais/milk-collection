@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '8.0.0';
+const APP_VERSION = '8.1.0';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -638,6 +638,15 @@ VIEWS.home = () => {
   </div></div>`;
 };
 
+// On touch screens milk entry uses its own number keypad, so the phone keyboard never covers the form.
+const KP_ORDER = ['eCode', 'eQty', 'eFat', 'eSnf', 'eRate'];
+const kpOn = () => matchMedia('(pointer:coarse)').matches;
+const kpCode = () => kpOn() && db.farmers.every(f => /^\d+$/.test(String(f.code)));
+function kpMark() {
+  if (!kpOn() || !$('#eCode')) return;
+  if (!KP_ORDER.includes(ui.kp) || (ui.kp === 'eCode' && !kpCode())) ui.kp = kpCode() ? 'eCode' : 'eQty';
+  for (const id of KP_ORDER) $('#' + id)?.closest('label')?.classList.toggle('kp-on', id === ui.kp);
+}
 VIEWS.entry = () => {
   if (!db.farmers.length) {
     return `<div class="narrow"><div class="card">${empty('users', t('noFarmers'),
@@ -645,6 +654,9 @@ VIEWS.entry = () => {
   }
   const list = db.milk.filter(m => m.date === ui.date && m.session === ui.session);
   const pend = pendingFor(ui.date, ui.session);
+  const kp = kpOn(), nf = kp ? 'type="text" inputmode="none"' : 'type="number" inputmode="decimal"';
+  const key = (v, label) => `<button type="button" data-act="kp" data-v="${v}"${label ? ` aria-label="${esc(label)}"` : ''}>${v === 'del' ? '<svg class="ic ln" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6-7z"/><path d="m12 9 6 6m0-6-6 6"/></svg>' : v}</button>`;
+  const saveBtn = `<button class="btn btn-primary btn-lg" data-act="saveMilk" id="eSave">${ic('check')}${esc(t(ui.editMilk ? 'update' : 'save'))}</button>`;
   return `
   <div class="split"><div>
     <div class="card entry">
@@ -658,25 +670,25 @@ VIEWS.entry = () => {
         <button data-act="session" data-v="E" class="e${ui.session === 'E' ? ' on' : ''}" aria-pressed="${ui.session === 'E'}">${ic('moon')}${esc(t('evening'))}</button>
       </div>
       <div class="pick">
-        <label>${esc(t('code'))}<input id="eCode" class="big" inputmode="numeric" autocomplete="off" enterkeyhint="next"></label>
+        <label>${esc(t('code'))}<input id="eCode" class="big" inputmode="${kpCode() ? 'none' : 'numeric'}" autocomplete="off" enterkeyhint="next"></label>
         <div class="lab"><span>${esc(t('farmer'))}</span>
           <button type="button" class="pickbtn" data-act="picker"><span id="eFarmerName" class="ph">${esc(t('selectFarmer'))}</span>${ic('search')}</button></div>
       </div>
       <input type="hidden" id="eFarmer">
       <p class="last num" id="eLast" hidden></p>
       <div class="row3">
-        <label>${esc(t('litres'))}<input id="eQty" class="big" type="number" inputmode="decimal" min="0" step="0.01" enterkeyhint="next" placeholder="0.00"></label>
-        <label>${esc(t('fat'))}<input id="eFat" class="big" type="number" inputmode="decimal" min="0" step="0.1" enterkeyhint="next" placeholder="0.0"></label>
-        <label>${esc(t(clrMode() ? 'clr' : 'snf'))}<input id="eSnf" class="big" type="number" inputmode="decimal" min="0" step="0.1" enterkeyhint="next" placeholder="0.0"></label>
+        <label>${esc(t('litres'))}<input id="eQty" class="big" ${nf} autocomplete="off" min="0" step="0.01" enterkeyhint="next" placeholder="0.00"></label>
+        <label>${esc(t('fat'))}<input id="eFat" class="big" ${nf} autocomplete="off" min="0" step="0.1" enterkeyhint="next" placeholder="0.0"></label>
+        <label>${esc(t(clrMode() ? 'clr' : 'snf'))}<input id="eSnf" class="big" ${nf} autocomplete="off" min="0" step="0.1" enterkeyhint="next" placeholder="0.0"></label>
       </div>
       <p class="last num" id="eClr" hidden></p>
       <div class="payrow">
-        <label>${esc(t('rate'))} (₹)<input id="eRate" class="big" type="number" inputmode="decimal" min="0" step="0.01" enterkeyhint="done" placeholder="0.00"></label>
+        <label>${esc(t('rate'))} (₹)<input id="eRate" class="big" ${nf} autocomplete="off" min="0" step="0.01" enterkeyhint="done" placeholder="0.00"></label>
         <div class="total"><span>${esc(t('amount'))}</span><strong id="eAmt" class="num">₹0.00</strong></div>
       </div>
       <div class="notice" id="eWarn" hidden>${ic('triangle-alert')}<span>${esc(t('dupWarn'))}</span></div>
       <div class="notice" id="eWarn2" hidden>${ic('triangle-alert')}<span>${esc(t('checkQuality'))}</span></div>
-      <button class="btn btn-primary btn-lg" data-act="saveMilk" id="eSave">${ic('check')}${esc(t(ui.editMilk ? 'update' : 'save'))}</button>
+      ${kp ? `<div class="keypad">${key('1')}${key('2')}${key('3')}${key('del', t('delete'))}${key('4')}${key('5')}${key('6')}<button type="button" class="nx" data-act="kp" data-v="next">${ic('chevron-right')}<span>${esc(t('next'))}</span></button>${key('7')}${key('8')}${key('9')}${key('.')}${key('0')}${saveBtn}</div>` : saveBtn}
       ${ui.editMilk ? `<div class="actions fill"><button class="btn" data-act="cancelEdit">${esc(t('cancel'))}</button><button class="btn btn-danger" data-act="delMilk" data-id="${ui.editMilk}">${ic('trash-2')}${esc(t('delete'))}</button></div>` : ''}
       ${ratesConfigured() ? '' : `<p class="hint">${ic('info')}<span>${esc(t('setRateHint'))}</span></p>`}
     </div>
@@ -1397,6 +1409,17 @@ const ACT = {
     db[s] = db[s].filter(x => x.id !== id);
     closeDlg(); save();
   },
+  kp: d => {
+    kpMark();
+    const el = $('#' + ui.kp), k = d.v; if (!el) return;
+    if (k === 'next') { const i = KP_ORDER.indexOf(ui.kp); if (i === KP_ORDER.length - 1) return ACT.saveMilk(); ui.kp = KP_ORDER[i + 1]; return kpMark(); }
+    document.activeElement?.blur?.();
+    let s = el.value;
+    if (k === 'del') s = s.slice(0, -1);
+    else if (k === '.') { if (ui.kp === 'eCode' || s.includes('.')) return; s = (s || '0') + '.'; }
+    else { if (s.includes('.') && s.split('.')[1].length >= 2) return; if (s.replace('.', '').length >= 7) return; s = s === '0' ? k : s + k; }
+    el.value = s; el.dispatchEvent(new Event('input', { bubbles: true }));
+  },
   saveMilk: () => {
     const v = entryVals();
     if (!v.farmer) { notify(t('farmerReq'), 'error'); return $('#eCode').focus(); }
@@ -1405,7 +1428,7 @@ const ACT = {
     let m;
     if (ui.editMilk) { m = db.milk.find(x => x.id === ui.editMilk); const was = milkLine(m); Object.assign(m, rec); if (was !== milkLine(m)) logChange('edit', 'milk', `${was}  →  ${qtyf(m.qty)} L · ${t('fat')} ${m.fat || '–'} · ${money(m.amount)}`); }
     else { m = { id: uid(), ...rec }; db.milk.push(m); }
-    ui.editMilk = null; ui.rateTouched = false; ui.lastSlip = m.id;
+    ui.editMilk = null; ui.rateTouched = false; ui.lastSlip = m.id; ui.kp = 'eCode';
     save();
     notify(`${farmerById(m.farmer)?.name} · ${qtyf(m.qty)} L · ${money(m.amount)}`, 'ok', t(db.settings.slipVia === 'sms' ? 'smsSlip' : 'sendSlip'), 'waSlip');
   },
@@ -1652,6 +1675,7 @@ document.addEventListener('change', e => {
   else if (id === 'photoFile') photoFrom(e.target);
   else if (id === 'logoFile') logoFrom(e.target);
 });
+document.addEventListener('focusin', e => { if (KP_ORDER.includes(e.target.id)) { ui.kp = e.target.id; kpMark(); } });
 // On the entry form, Enter moves to the next field and saves from the rate field.
 document.addEventListener('keydown', e => {
   if (e.key !== 'Enter') return;
@@ -1700,7 +1724,7 @@ function render() {
     TABS.filter(([k]) => !isStaff() || STAFF_TABS.includes(k)).map(([k, icon]) => `<button data-act="tab" data-v="${k}" class="t-${k}${ui.tab === k && !(k === 'more' && pageId()) ? ' on' : ''}"${ui.tab === k ? ' aria-current="page"' : ''}>${ic(icon)}<span>${esc(t(k))}</span></button>`).join('') +
     (isStaff() ? '' : [...new Set(PAGES.map(p => p[3]))].map(g => `<div class="side grp">${esc(t(g))}</div>` + PAGES.filter(p => p[3] === g).map(p => pageBtn(p, 'side')).join('')).join(''));
   $('#view').innerHTML = VIEWS[ui.tab]();
-  if (ui.tab === 'entry' && $('#eCode')) { updateEntry(); if (!$('#dlg').open && matchMedia('(pointer:fine)').matches) $('#eCode').focus(); }
+  if (ui.tab === 'entry' && $('#eCode')) { updateEntry(); kpMark(); if (!$('#dlg').open && matchMedia('(pointer:fine)').matches) $('#eCode').focus(); }
   if (ui.tab === 'more' && ui.sub === 'rates') rateExamples();
 }
 
