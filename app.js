@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '8.4.0';
+const APP_VERSION = '8.5.0';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -290,7 +290,7 @@ function pickStart() {
 }
 const langChips = () => `<div class="chips center">${Object.keys(I18N).map(k => chipBtn('startLang', k, I18N[k]._name, db.settings.lang === k)).join('')}</div>`;
 function startHtml() {
-  const brand = `<div class="start-brand"><span class="logo big${hasLogo() ? ' pic' : ''}">${brandMark()}</span><h1>${esc(t('app'))}</h1><p>${esc(t('startTag'))}</p></div>`;
+  const brand = `<div class="start-brand"><span class="logo big pic">${brandMark()}</span><h1>${esc(t('app'))}</h1><p>${esc(t('startTag'))}</p></div>`;
   if (ui.start === 'choose') return `<div class="start">${langChips()}${brand}
     <p class="start-q">${esc(t('whoAreYou'))}</p>
     <button class="role" data-act="roleDairy"><span class="stat-ic">${ic('storefront')}</span><span class="grow"><b>${esc(t('roleDairy'))}</b><small>${esc(t('roleDairyNote'))}</small></span>${ic('chevron-right', 'chev')}</button>
@@ -358,7 +358,7 @@ function picPen(x) {
   };
 }
 const hasLogo = () => /^data:image\//.test(db.settings.logo || '');
-const brandMark = () => hasLogo() ? `<img src="${esc(db.settings.logo)}" alt="">` : ic('droplet');
+const brandMark = () => `<img src="${hasLogo() ? esc(db.settings.logo) : 'icons/logo.png'}" alt="">`;   // the dairy's own logo, else the app's
 let logoImg = null, logoSrc = '';
 /** The dairy's logo as a loaded picture, or null when none is set. */
 function loadLogo() {
@@ -1201,7 +1201,7 @@ SUBS.backup = () => `<div class="card">
     <div class="actions"><button class="btn btn-primary" data-act="backup">${ic('download')}${esc(t('downloadBackup'))}</button><button class="btn" data-act="restore">${ic('upload')}${esc(t('restoreBackup'))}</button></div></div>${demoCard()}`;
 
 SUBS.settings = () => { const s = db.settings; return `<div class="card">
-    <div class="lab"><span>${esc(t('dairyLogo'))}</span><div class="photo-row"><span class="logo big${hasLogo() ? ' pic' : ''}">${brandMark()}</span>
+    <div class="lab"><span>${esc(t('dairyLogo'))}</span><div class="photo-row"><span class="logo big pic">${brandMark()}</span>
       <button type="button" class="btn btn-sm" data-act="logoPick">${ic('upload')}${esc(t(hasLogo() ? 'changeLogo' : 'addLogo'))}</button>
       ${hasLogo() ? `<button type="button" class="btn btn-sm btn-danger" data-act="logoClear" aria-label="${esc(t('removePhoto'))}">${ic('trash-2')}</button>` : ''}</div></div>
     <label class="field">${esc(t('dairyName'))}<input id="sName" value="${esc(s.dairyName)}" maxlength="60" autocomplete="organization"></label>
@@ -1805,14 +1805,14 @@ function render() {
   if (ui.start) { applyTheme(); $('#view').innerHTML = startHtml(); return; }
   const name = db.settings.dairyName || t('app');
   document.title = name;
-  $('#logo').innerHTML = brandMark(); $('#logo').classList.toggle('pic', hasLogo());
+  $('#logo').innerHTML = brandMark(); $('#logo').classList.add('pic');
   const dark = applyTheme();
   $('#themeBtn').innerHTML = ic(dark ? 'sun' : 'moon');
   $('#lockBtn').hidden = !lockCfg().owner; $('#lockBtn').innerHTML = ic('lock');
   Sync.paint(true);
   $('#title').textContent = ui.tab === 'home' ? name : pageTitle() || t(ui.tab);
   $('#sub').textContent = fdate(today());
-  $('#nav').innerHTML = `<div class="brand"><span class="logo${hasLogo() ? ' pic' : ''}">${brandMark()}</span><b>${esc(name)}</b></div>` +
+  $('#nav').innerHTML = `<div class="brand"><span class="logo pic">${brandMark()}</span><b>${esc(name)}</b></div>` +
     TABS.filter(([k]) => !isStaff() || STAFF_TABS.includes(k)).map(([k, icon]) => `<button data-act="tab" data-v="${k}" class="t-${k}${ui.tab === k && !(k === 'more' && pageId()) ? ' on' : ''}"${ui.tab === k ? ' aria-current="page"' : ''}>${ic(icon)}<span>${esc(t(k))}</span></button>`).join('') +
     (isStaff() ? '' : [...new Set(PAGES.map(p => p[3]))].map(g => `<div class="side grp">${esc(t(g))}</div>` + PAGES.filter(p => p[3] === g).map(p => pageBtn(p, 'side')).join('')).join(''));
   $('#view').innerHTML = VIEWS[ui.tab]();

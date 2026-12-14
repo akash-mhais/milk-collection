@@ -596,6 +596,9 @@ input:focus,select:focus,.pickbtn:focus-visible{border-color:var(--accent);box-s
 #toast{border-radius:999px;padding-left:18px}
 #toast .btn{border-radius:999px}
 
+.logo.pic{border:0;box-shadow:var(--shadow)}
+.start-brand .logo.pic{width:104px;height:104px;border-radius:28px}
+
 /* lists: every row is its own white card */
 .list{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:0;padding:0}
 .list li,.card-h+.list li:first-child{border:0;border-radius:20px;background:var(--surface);box-shadow:var(--shadow)}

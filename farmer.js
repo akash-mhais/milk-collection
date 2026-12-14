@@ -185,7 +185,7 @@
 
   function render() {
     document.documentElement.lang = lang();
-    $('#logo').innerHTML = ic('droplet');
+    $('#logo').innerHTML = '<img src="icons/logo.png" alt="">'; $('#logo').classList.add('pic');
     $('#title').textContent = data?.dairy || t('app');
     document.title = data ? `${data.farmer.name} · ${data.dairy || t('app')}` : t('farmerLogin');
     $('#fLang').innerHTML = Object.keys(I18N).map(k => `<option value="${k}"${lang() === k ? ' selected' : ''}>${esc(I18N[k]._name)}</option>`).join('');
