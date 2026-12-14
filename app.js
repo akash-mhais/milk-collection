@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '7.0.0';
+const APP_VERSION = '8.0.0';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -346,7 +346,7 @@ const recLine = (kind, x) => kind === 'farmer' ? `${x.code} · ${x.name}`
         : `${fday(x.date)} · ${x.item || x.note || ''} ${money(x.amount || 0)}`;
 
 /* ---------- receipt pictures for WhatsApp (drawn on a canvas, no outside library) ---------- */
-const PIC = { ink: '#0f172a', muted: '#64748b', line: '#dbe3ee', soft: '#eef2f7', navy: '#0f172a', accent: '#0369a1', pos: '#047857', posSoft: '#ecfdf5', warn: '#854d0e' };
+const PIC = { ink: '#131514', muted: '#7c8780', line: '#dfe6e1', soft: '#f1f4f2', navy: '#131514', accent: '#131514', pos: '#15851a', posSoft: '#e5f5e2', warn: '#5f5200' };
 const picFont = (px, w = 500) => `${w} ${px}px Poppins, "Hind Vadodara", Hind, "Noto Sans", "Noto Sans Devanagari", "Noto Sans Gujarati", system-ui, sans-serif`;
 /** Small helper bound to one canvas: text(str, xPos, yPos, size, options). */
 function picPen(x) {
@@ -604,25 +604,31 @@ VIEWS.home = () => {
   const [cf, ct] = cyclePeriod(), due = isStaff() ? [] : billsFor(cf, ct).filter(b => b.net > 0);
   const act = (icon, label, a, v, extra = '') => `<button class="qa" data-act="${a}"${v ? ` data-v="${v}"` : ''}${extra}><span class="stat-ic">${ic(icon)}</span><span>${esc(label)}</span></button>`;
   const hr = new Date().getHours(), osess = sess === 'M' ? 'E' : 'M';
-  const sq = (icon, label, a2, v, extra = '') => `<button class="bt sq" data-act="${a2}"${v ? ` data-v="${v}"` : ''}${extra}><span class="stat-ic">${ic(icon)}</span><span>${esc(label)}</span></button>`;
-  const poured = new Set(sl.map(m => m.farmer)).size;
+  const sc = (icon, label, a2, v, extra = '') => `<button class="sc" data-act="${a2}"${v ? ` data-v="${v}"` : ''}${extra}><span class="stat-ic">${ic(icon)}</span><span>${esc(label)}</span></button>`;
+  const wa = (icon, label, a2, v) => `<button data-act="${a2}"${v ? ` data-v="${v}"` : ''}>${ic(icon)}<span>${esc(label)}</span></button>`;
+  const poured = new Set(sl.map(m => m.farmer)).size, lg = db.settings.logo;
   return `${backupNotice()}${signInNotice()}
   <div class="dash"><div>
-    <div class="greet"><small>${esc(t(hr < 12 ? 'goodMorning' : hr < 17 ? 'goodAfternoon' : 'goodEvening'))}</small><b>${esc(db.settings.dairyName || t('app'))}</b></div>
-    <div class="bento">
-      <section class="bt big"><span class="k">${ic(sess === 'M' ? 'sun' : 'moon')}${esc(sessName(sess))} · ${esc(fday(td))}</span>
-        <b class="n num">${qtyf(sum(sl, 'qty'))}<small> L</small></b><span class="s num">${money(sum(sl, 'amount'))} · ${poured} / ${active} ${esc(t('farmers'))}</span>
-        <i class="pr"><i style="width:${active ? Math.min(100, Math.round(poured / active * 100)) : 0}%"></i></i></section>
-      <div class="bt"><span class="k">${ic('droplet')}${esc(t('avgFat'))}</span><b class="m num">${avgFat}</b></div>
-      <div class="bt"><span class="k">${ic(osess === 'M' ? 'sun' : 'moon')}${esc(sessName(osess))}</span><b class="m num">${qtyf(sum(other, 'qty'))} L</b></div>
-      ${due.length ? `<button class="bt wide pay" data-act="tab" data-v="bills"><span class="grow"><span class="k">${ic('wallet')}${esc(t('dueThisCycle'))}</span><b class="m num">${moneyShort(sum(due, 'net'))}</b><span class="s">${due.length} ${esc(t('farmers'))} · ${esc(fday(cf))} – ${esc(fday(ct))}</span></span>${ic('chevron-right', 'chev')}</button>` : ''}
-      <button class="bt wide cta" data-act="tab" data-v="entry">${ic('plus')}<span>${esc(t('startEntry'))}</span></button>
-      ${sq('users', t('farmers'), 'tab', 'farmers')}
-      ${isStaff() ? '' : sq('receipt-text', t('bills'), 'tab', 'bills')}
-      ${isStaff() ? '' : sq('hand-coins', t('s_advance'), 'addRec', '', ' data-kind="txn"')}
-      ${isStaff() ? '' : sq('package', t('s_feed'), 'addRec', '', ' data-kind="product"')}
-      ${isStaff() ? '' : sq('truck', t('plantAcct'), 'page', 'plant')}
-      ${sq('printer', t('shiftReport'), 'homeShift')}
+    <div class="greet"><span class="logo${lg ? ' pic' : ''}">${lg ? `<img src="${esc(lg)}" alt="">` : ic('droplet')}</span><span><small>${esc(t(hr < 12 ? 'goodMorning' : hr < 17 ? 'goodAfternoon' : 'goodEvening'))}</small><b>${esc(db.settings.dairyName || t('app'))}</b></span></div>
+    <section class="wallet">
+      <div class="wl"><span class="k">${ic(sess === 'M' ? 'sun' : 'moon')}${esc(sessName(sess))}</span>
+        <small class="num">${esc(fday(td))} · ${poured} / ${active} ${esc(t('farmers'))}</small>
+        <b class="n num">${qtyf(sum(sl, 'qty'))}<small> L</small></b><span class="s num">${money(sum(sl, 'amount'))}</span>
+        <i class="pr"><i style="width:${active ? Math.min(100, Math.round(poured / active * 100)) : 0}%"></i></i></div>
+      <div class="wacts">${wa('plus', t('entry'), 'tab', 'entry')}${isStaff() ? wa('users', t('farmers'), 'tab', 'farmers') : wa('receipt-text', t('bills'), 'tab', 'bills')}${wa('printer', t('shiftReport'), 'homeShift')}</div>
+    </section>
+    ${due.length ? `<button class="payrow2" data-act="tab" data-v="bills"><span class="stat-ic">${ic('wallet')}</span><span class="grow"><b>${esc(t('dueThisCycle'))}</b><small>${due.length} ${esc(t('farmers'))} · ${esc(fday(cf))} – ${esc(fday(ct))}</small></span><span class="amt num">${moneyShort(sum(due, 'net'))}</span></button>` : ''}
+    <div class="sec-h"><span>${esc(t('today'))}</span></div>
+    <div class="mts">
+      <div class="mt"><span class="stat-ic">${ic('droplet')}</span><span class="l">${esc(t('avgFat'))}</span><b class="num">${avgFat}</b></div>
+      <div class="mt"><span class="stat-ic">${ic(osess === 'M' ? 'sun' : 'moon')}</span><span class="l">${esc(sessName(osess))}</span><b class="num">${qtyf(sum(other, 'qty'))} L</b></div>
+      <button class="mt add" data-act="addFarmer">${ic('plus')}<span>${esc(t('addFarmer'))}</span></button>
+    </div>
+    <div class="scs">
+      ${sc('users', t('farmers'), 'tab', 'farmers')}
+      ${isStaff() ? '' : sc('hand-coins', t('s_advance'), 'addRec', '', ' data-kind="txn"')}
+      ${isStaff() ? '' : sc('package', t('s_feed'), 'addRec', '', ' data-kind="product"')}
+      ${isStaff() ? '' : sc('truck', t('plantAcct'), 'page', 'plant')}
     </div>
   </div><div>
     <div class="card"><div class="card-h"><h2>${esc(t('pending'))} · ${esc(sessName(sess))}</h2><span class="num">${pend.length}</span></div>${pendingHtml(pend, 12)}</div>
@@ -1148,7 +1154,7 @@ function applyTheme() {
   const th = db.settings.theme || 'auto';
   document.documentElement.dataset.theme = th;
   const dark = th === 'dark' || (th === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
-  $('meta[name=theme-color]').content = dark ? '#0b1220' : '#f7f9fc';
+  $('meta[name=theme-color]').content = dark ? '#0e1411' : '#dcece6';
   return dark;
 }
 function updateEntry(autoRate = true) {
