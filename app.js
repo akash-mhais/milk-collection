@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '8.3.0';
+const APP_VERSION = '8.4.0';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -316,7 +316,7 @@ const isStaff = () => ui.role === 'staff';
 const STAFF_TABS = ['home', 'entry', 'farmers'];
 // What a staff PIN may do: take milk entries and look up farmers. Everything about money and settings stays with the owner.
 const STAFF_OK = new Set(['tab', 'session', 'day', 'picker', 'pick', 'saveMilk', 'editMilk', 'openMilk', 'cancelEdit', 'addFarmer', 'closeDlg', 'passbook', 'farmerBack',
-  'fp', 'toggleTheme', 'waSlip', 'shiftPrint', 'shiftShare', 'lockNow', 'photoPick', 'photoClear', 'fFilter', 'btPrint']);
+  'fp', 'toggleTheme', 'waSlip', 'shiftPrint', 'shiftShare', 'lockNow', 'photoPick', 'photoClear', 'fFilter', 'btPrint', 'kp', 'homeShift', 'btShift', 'btUse', 'btChoose', 'btOpenSettings']);
 let hiddenAt = 0;
 function showLock(msg = '') {
   for (const d of [$('#dlg'), $('#ask')]) if (d.open) d.close();
@@ -469,7 +469,10 @@ const shareBill = async (f, from, to) => { const b = billFor(f, from, to); retur
 
 /* ---------- Bluetooth receipt printer (plain-text ESC/POS; not tested on every printer) ---------- */
 let btChar = null;
-async function btSend(text) {
+// Basic printers only print plain Latin text, so the rupee sign and other scripts are replaced.
+const btPlain = text => text.replace(/₹/g, 'Rs ').replace(/[–−]/g, '-').replace(/·/g, '-');
+const btTextBytes = text => new TextEncoder().encode('\x1b@' + btPlain(text).replace(/[^\x00-\x7f]/g, '?') + '\n\n\n\n');
+async function btWeb(text) {
   if (!btChar) {
     const dev = await navigator.bluetooth.requestDevice({ acceptAllDevices: true,
       optionalServices: [0x18f0, 0xff00, 0xffe0, 'e7810a71-73ae-499d-8c15-faa9aef0c3f2', '49535343-fe7d-4ae5-8fa9-9fafd205e455'] });
@@ -481,10 +484,73 @@ async function btSend(text) {
     if (!btChar) throw new Error('no writable characteristic');
     dev.addEventListener('gattserverdisconnected', () => { btChar = null; });
   }
-  // Basic printers only print plain Latin text, so the rupee sign and other scripts are replaced.
-  const data = new TextEncoder().encode('\x1b@' + text.replace(/₹/g, 'Rs ').replace(/[–−]/g, '-').replace(/·/g, '-').replace(/[^\x00-\x7f]/g, '?') + '\n\n\n\n');
+  const data = btTextBytes(text);
   for (let i = 0; i < data.length; i += 100) await btChar.writeValue(data.slice(i, i + 100));
 }
+// In the Android app the phone's own Bluetooth is used: pick a paired printer once, then print to it directly.
+const btNative = () => !!(window.MilkNative && window.MilkNative.btWrite);
+const btGet = k => { try { return localStorage.getItem('milk.' + k) || ''; } catch (e) { return ''; } };
+const btSet = (k, v) => { try { localStorage.setItem('milk.' + k, v); } catch (e) { /* ignore */ } };
+const btPrinter = () => { try { return JSON.parse(btGet('btPrinter') || 'null'); } catch (e) { return null; } };
+const btDots = () => (btGet('btWidth') === '80' ? 576 : 384);
+let btSeq = 0, btPending = null; const btWait = {};
+window.milkBtCb = (id, ok, payload) => { const p = btWait[id]; if (!p) return; delete btWait[id]; if (ok) p.res(payload); else p.rej(Object.assign(new Error('bt'), { code: payload })); };
+const btCall = (fn, ...args) => new Promise((res, rej) => { const id = String(++btSeq); btWait[id] = { res, rej }; window.MilkNative[fn](id, ...args); });
+const btB64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode.apply(null, u8.subarray(i, i + 8192)); return btoa(s); };
+/** Turn a picture into printer dots, so Hindi, Marathi and Gujarati text and the logo print as drawn. */
+function btRaster(src) {
+  const W = btDots(), H = Math.max(1, Math.round(src.height * W / src.width));
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.drawImage(src, 0, 0, W, H);
+  const px = x.getImageData(0, 0, W, H).data, wb = W / 8, out = [0x1b, 0x40];
+  for (let y0 = 0; y0 < H; y0 += 120) {
+    const h = Math.min(120, H - y0);
+    out.push(0x1d, 0x76, 0x30, 0, wb & 255, wb >> 8, h & 255, h >> 8);
+    for (let y = y0; y < y0 + h; y++) for (let b = 0; b < wb; b++) {
+      let v = 0;
+      for (let k = 0; k < 8; k++) { const p = (y * W + b * 8 + k) * 4; if (px[p] * 0.299 + px[p + 1] * 0.587 + px[p + 2] * 0.114 < 165) v |= 0x80 >> k; }
+      out.push(v);
+    }
+  }
+  out.push(10, 10, 10, 10);
+  return new Uint8Array(out);
+}
+/** Plain lines drawn as a picture, for text that has no receipt layout of its own. */
+function textCanvas(text) {
+  const lines = text.split('\n'), W = 576, lh = 44, c = document.createElement('canvas'); c.width = W; c.height = 30 + lines.length * lh;
+  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, c.height); x.fillStyle = '#000'; x.textBaseline = 'top';
+  lines.forEach((l, n) => { const bold = /^\*.*\*$/.test(l); x.font = picFont(bold ? 32 : 28, bold ? 700 : 500); x.fillText(l.replace(/\*/g, ''), 12, 14 + n * lh, W - 24); });
+  return c;
+}
+const btMsg = e => t(e && e.code === 'perm' ? 'btPerm' : e && e.code === 'nobt' ? 'btOff' : 'btFail');
+async function btPick() {
+  let list;
+  try { list = JSON.parse(await btCall('btList')); } catch (e) { return notify(btMsg(e), 'error'); }
+  const cur = btPrinter();
+  openDlg(sheetHead(esc(t('btPickTitle'))) + (list.length
+    ? `<ul class="list">${list.map(p => `<li class="tap${cur && cur.addr === p.addr ? ' sel' : ''}" data-act="btUse" data-addr="${esc(p.addr)}" data-name="${esc(p.name)}"><span class="code">${ic(p.printer ? 'printer' : 'bluetooth')}</span><div class="grow"><b>${esc(p.name)}</b><small class="num">${esc(p.addr)}</small></div>${ic('chevron-right', 'chev')}</li>`).join('')}</ul>`
+    : empty('bluetooth', t('btNoPair'))) +
+    `<p class="note">${esc(t('btPairHelp'))}</p><div class="actions end"><button class="btn" data-act="btOpenSettings">${ic('bluetooth')}${esc(t('btPhoneSettings'))}</button></div>`);
+}
+/** Print text; `draw` gives a receipt picture used when the text has letters a basic printer cannot print. Resolves false when a printer must be chosen first. */
+async function btSend(text, draw) {
+  if (!btNative()) { await btWeb(text); return true; }
+  await document.fonts?.ready;
+  const plain = btPlain(text.replace(/\*/g, ''));
+  const bytes = /[^\x00-\x7f]/.test(plain) ? btRaster(draw ? await draw() : textCanvas(text)) : btTextBytes(plain);
+  const p = btPrinter();
+  if (!p) { btPending = bytes; await btPick(); return false; }
+  await btCall('btWrite', p.addr, btB64(bytes));
+  return true;
+}
+const btCard = () => { if (!btNative()) return ''; const p = btPrinter(), opt = (v, cur, l) => `<option value="${v}"${v === cur ? ' selected' : ''}>${esc(l)}</option>`;
+  return `<div class="card"><div class="card-h"><h2>${esc(t('btTitle'))}</h2></div>
+    <p class="note">${p ? `${esc(t('btUsing'))}: <b class="ink">${esc(p.name)}</b>` : esc(t('btNone'))}</p>
+    <div class="actions top0"><button class="btn btn-primary" data-act="btChoose">${ic('bluetooth')}${esc(t(p ? 'btChange' : 'btChoose'))}</button>${p ? `<button class="btn" data-act="btTest">${ic('printer')}${esc(t('btTest'))}</button>` : ''}</div>
+    <div class="row2"><label>${esc(t('btPaper'))}<select id="btW">${opt('58', btGet('btWidth') || '58', '58 mm')}${opt('80', btGet('btWidth') || '58', '80 mm')}</select></label>
+      <label>${esc(t('btAuto'))}<select id="btAutoSel">${opt('0', btGet('btAuto') || '0', t('btAutoOff'))}${opt('1', btGet('btAuto') || '0', t('btAutoOn'))}</select></label></div></div>`; };
+const shiftText = () => { const d = shiftData(); return [head(), `${t('shiftReport')}: ${fdate(ui.date)} · ${sessName(ui.session)}`, `${t('farmers')}: ${d.list.length}`, `${t('litres')}: ${qtyf(d.litres)}`,
+  `${t('avgFat')}: ${d.fat}`, `${t('avgSnf')}: ${d.snf}`, `*${t('amount')}: ${money(d.amount)}*`].filter(Boolean).join('\n'); };
 
 /* ---------- feedback: toast, sheet, confirm ---------- */
 let toastTimer;
@@ -708,7 +774,7 @@ VIEWS.entry = () => {
     <div class="card flush">
       <div class="card-h"><h2>${esc(sessName(ui.session))} · ${esc(fday(ui.date))}</h2>
         <span class="num">${list.length} · ${qtyf(sum(list, 'qty'))} L · ${money(sum(list, 'amount'))}</span></div>
-      ${list.length ? `<div class="actions pad"><button class="btn btn-sm" data-act="shiftPrint">${ic('printer')}${esc(t('shiftReport'))}</button><button class="btn btn-sm" data-act="shiftShare">${ic('send')}WhatsApp</button><button class="btn btn-sm" data-act="btPrint">${ic('bluetooth')}${esc(t('printSlip'))}</button></div>
+      ${list.length ? `<div class="actions pad"><button class="btn btn-sm" data-act="shiftPrint">${ic('printer')}${esc(t('shiftReport'))}</button><button class="btn btn-sm" data-act="shiftShare">${ic('send')}WhatsApp</button><button class="btn btn-sm" data-act="btPrint">${ic('bluetooth')}${esc(t('printSlip'))}</button>${btNative() ? `<button class="btn btn-sm" data-act="btShift">${ic('bluetooth')}${esc(t('shiftReport'))}</button>` : ''}</div>
       <ul class="list">${[...list].reverse().map(m => milkRow(m)).join('')}</ul>` : empty('milk', t('noEntries'))}
     </div>
   </div></div>`;
@@ -1149,7 +1215,7 @@ SUBS.settings = () => { const s = db.settings; return `<div class="card">
     <label class="field">${esc(t('qualityBy'))}<select id="sQual"><option value="snf"${s.quality !== 'clr' ? ' selected' : ''}>${esc(t('snf'))}</option><option value="clr"${s.quality === 'clr' ? ' selected' : ''}>${esc(t('clrFull'))}</option></select></label>
     <label class="field">${esc(t('theme'))}<select id="sTheme">${[['auto', 'themeAuto'], ['light', 'themeLight'], ['dark', 'themeDark']].map(([v, l]) => `<option value="${v}"${s.theme === v ? ' selected' : ''}>${esc(t(l))}</option>`).join('')}</select></label>
     <button class="btn btn-primary btn-lg" data-act="saveSettings">${ic('check')}${esc(t('save'))}</button></div>
-    ${lockCard()}<div class="card"><p class="note">${esc(t('storageUsed'))}: <b class="ink num">${(Store.size() / 1048576).toFixed(2)} MB</b></p><button class="btn btn-danger" data-act="deleteAll">${ic('trash-2')}${esc(t('deleteAll'))}</button></div>`; };
+    ${btCard()}${lockCard()}<div class="card"><p class="note">${esc(t('storageUsed'))}: <b class="ink num">${(Store.size() / 1048576).toFixed(2)} MB</b></p><button class="btn btn-danger" data-act="deleteAll">${ic('trash-2')}${esc(t('deleteAll'))}</button></div>`; };
 
 /* ---------- entry form ---------- */
 function entryVals() {
@@ -1334,9 +1400,7 @@ const ACT = {
       <tr class="sum"><td>${esc(t('total'))}</td><td></td><td class="r">${qtyf(d.litres)}</td><td class="r">${d.fat}</td><td class="r">${d.snf}</td><td></td><td class="r">${r2(d.amount).toFixed(2)}</td></tr></tbody></table></div>`);
   },
   shiftShare: () => {
-    const d = shiftData();
-    whatsapp('', [head(), `${t('shiftReport')}: ${fdate(ui.date)} · ${sessName(ui.session)}`, `${t('farmers')}: ${d.list.length}`, `${t('litres')}: ${qtyf(d.litres)}`,
-      `${t('avgFat')}: ${d.fat}`, `${t('avgSnf')}: ${d.snf}`, `*${t('amount')}: ${money(d.amount)}*`].filter(Boolean).join('\n'));
+    whatsapp('', shiftText());
   },
   payRegister: () => {
     const bills = billsFor(ui.billFrom, ui.billTo), n = v => num(v) ? r2(v).toFixed(2) : '', cols = ['milkAmt', 'bonus', 'ded', 'cut', 'fcut', 'paid'];
@@ -1442,6 +1506,7 @@ const ACT = {
     ui.editMilk = null; ui.rateTouched = false; ui.lastSlip = m.id; ui.kp = 'eCode';
     save();
     notify(`${farmerById(m.farmer)?.name} · ${qtyf(m.qty)} L · ${money(m.amount)}`, 'ok', t(db.settings.slipVia === 'sms' ? 'smsSlip' : 'sendSlip'), 'waSlip');
+    if (btNative() && btGet('btAuto') === '1' && btPrinter()) ACT.btPrint({ quiet: true });
   },
   editMilk: d => {
     const m = db.milk.find(x => x.id === d.id); if (!m) return;
@@ -1468,6 +1533,7 @@ const ACT = {
     openDlg(sheetHead(esc(t('bill'))) + billHtml(b, ui.billFrom, ui.billTo) + `<div class="actions end">
       ${b.net > 0 && b.f.upi ? `<a class="btn" href="upi://pay?pa=${encodeURIComponent(b.f.upi)}&amp;pn=${encodeURIComponent(b.f.name)}&amp;am=${b.net.toFixed(2)}&amp;cu=INR">${ic('banknote')}${esc(t('payUpi'))}</a>` : ''}
       <button class="btn" data-act="printBill" data-id="${d.id}">${ic('printer')}${esc(t('print'))}</button>
+      ${btNative() ? `<button class="btn" data-act="btBill" data-id="${d.id}">${ic('bluetooth')}${esc(t('btPrintBtn'))}</button>` : ''}
       <button class="btn btn-primary" data-act="waBill" data-id="${d.id}">${ic('send')}${esc(t('sendBill'))}</button></div>`);
   },
   printBill: d => printHtml(billHtml(billFor(farmerById(d.id), ui.billFrom, ui.billTo), ui.billFrom, ui.billTo)),
@@ -1571,12 +1637,25 @@ const ACT = {
     rc.grid = { f0: tenths(fats[0]), s0: tenths(snfs[0]), cells: body.map(r => r.slice(1).map(v => r2(v))) }; delete rc.gen; rc.mode = 'grid';
     closeDlg(); save(); notify(t('saved'));
   },
-  btPrint: async () => {
+  btPrint: async d => {
     const m = db.milk.find(x => x.id === ui.lastSlip) || db.milk.filter(x => x.date === ui.date && x.session === ui.session).pop();
     if (!m) return notify(t('noEntries'), 'error');
-    if (!navigator.bluetooth) return notify(t('btNo'), 'error');
-    try { await btSend(slipText(m).replace(/\*/g, '')); notify(t('printed')); }
-    catch (e) { console.error(e); if (e.name !== 'NotFoundError') notify(t('btFail'), 'error'); }
+    if (!btNative() && !navigator.bluetooth) return notify(t('btNo'), 'error');
+    try { if (await btSend(btNative() ? slipText(m) : slipText(m).replace(/\*/g, ''), () => loadLogo().then(l => slipCanvas(m, l))) && !(d && d.quiet)) notify(t('printed')); }
+    catch (e) { console.error(e); if (e.name !== 'NotFoundError') notify(btMsg(e), 'error'); }
+  },
+  btRun: async (text, draw) => { try { if (await btSend(text, draw)) notify(t('printed')); } catch (e) { console.error(e); notify(btMsg(e), 'error'); } },
+  btShift: () => (shiftData().list.length ? ACT.btRun(shiftText()) : notify(t('noEntries'), 'error')),
+  btBill: d => { const b = billFor(farmerById(d.id), ui.billFrom, ui.billTo); return ACT.btRun(billText(b, ui.billFrom, ui.billTo), () => loadLogo().then(l => billCanvas(b, ui.billFrom, ui.billTo, l))); },
+  btTest: () => ACT.btRun([head(), t('btTestLine'), fdate(today()), '*' + t('amount') + ': ' + money(123.45) + '*'].filter(Boolean).join('\n')),
+  btChoose: () => { btPending = null; return btPick(); },
+  btOpenSettings: () => window.MilkNative.btSettings(),
+  btUse: async d => {
+    btSet('btPrinter', JSON.stringify({ addr: d.addr, name: d.name })); closeDlg();
+    const job = btPending; btPending = null;
+    if (ui.tab === 'more' && ui.sub === 'settings') render();
+    if (!job) return notify(`${t('btUsing')}: ${d.name}`);
+    try { await btCall('btWrite', d.addr, btB64(job)); notify(t('printed')); } catch (e) { console.error(e); notify(btMsg(e), 'error'); }
   },
   payAll: async () => {
     const due = billsFor(ui.billFrom, ui.billTo).filter(b => b.net > 0);
@@ -1682,6 +1761,8 @@ document.addEventListener('change', e => {
   else if (id === 'rFrom' || id === 'rTo') { if (v) { ui[id === 'rFrom' ? 'repFrom' : 'repTo'] = v; render(); } }
   else if (e.target.matches('[data-rate]')) rateExamples();
   else if (e.target.matches('.cut')) setCut(e.target.dataset.kind, e.target.dataset.cut, num(v));
+  else if (id === 'btW') btSet('btWidth', v);
+  else if (id === 'btAutoSel') btSet('btAuto', v);
   else if (id === 'restoreFile') restoreFrom(e.target);
   else if (id === 'photoFile') photoFrom(e.target);
   else if (id === 'logoFile') logoFrom(e.target);
