@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '9.3.0';
+const APP_VERSION = '9.4.0';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -552,7 +552,7 @@ async function btSend(text, draw) {
   return true;
 }
 const btCard = () => { if (!btNative()) return ''; const p = btPrinter(), opt = (v, cur, l) => `<option value="${v}"${v === cur ? ' selected' : ''}>${esc(l)}</option>`;
-  return `<div class="card"><div class="card-h"><h2>${esc(t('btTitle'))}</h2></div>
+  return `<div class="card">${hic('bluetooth', t('btTitle'))}
     <p class="note">${p ? `${esc(t('btUsing'))}: <b class="ink">${esc(p.name)}</b>` : esc(t('btNone'))}</p>
     <div class="actions top0"><button class="btn btn-primary" data-act="btChoose">${ic('bluetooth')}${esc(t(p ? 'btChange' : 'btChoose'))}</button>${p ? `<button class="btn" data-act="btTest">${ic('printer')}${esc(t('btTest'))}</button>` : ''}</div>
     <div class="row2"><label>${esc(t('btPaper'))}<select id="btW">${opt('58', btGet('btWidth') || '58', '58 mm')}${opt('80', btGet('btWidth') || '58', '80 mm')}</select></label>
@@ -975,10 +975,13 @@ const ACCT_GROUP = { sale: 'plant', ptx: 'plant', txn: 'faccount', stock: 'feedp
 const pageId = () => ui.tab !== 'more' ? '' : ui.sub === 'accounts' ? ACCT_GROUP[ui.acct] : ui.sub;
 const pageTitle = () => { const p = PAGES.find(x => x[0] === pageId()); return p ? t(p[2]) : ''; };
 const pageBtn = ([id, icon, title, , acct], cls) => `<button class="${cls}${pageId() === id ? ' on' : ''}" data-act="page" data-v="${id}"${pageId() === id ? ' aria-current="page"' : ''}>${cls === 'tile' ? `<span class="stat-ic">${ic(icon)}</span>` : ic(icon)}<span>${esc(t(title))}</span></button>`;
+const PAGE_DESC = { plant: 'plantDesc', faccount: 'farmerAcctDesc', feedpage: 'feedDesc', expensepage: 'expenseDesc', report: 'reportDesc', bonus: 'bonusDesc', rates: 'ratesDesc', sync: 'syncDesc', backup: 'backupDesc', history: 'historyDesc', settings: 'settingsDesc' };
+const pageHead = () => { const p = PAGES.find(x => x[0] === pageId()); return p ? `<div class="pghead"><span class="stat-ic">${ic(p[1])}</span><p>${esc(t(PAGE_DESC[p[0]]))}</p></div>` : ''; };
+const hic = (icon, title, extra = '') => `<div class="card-h ich"><h2><span class="hic">${ic(icon)}</span>${esc(title)}</h2>${extra}</div>`;
 const SUB_TITLE = { sync: 'sync', accounts: 'accounts', report: 'report', bonus: 'bonus', rates: 'rateChart', backup: 'backup', history: 'history', settings: 'settings' };
 
 VIEWS.more = () => {
-  if (SUBS[ui.sub]) return `<div class="narrow">${back()}${SUBS[ui.sub]()}</div>`;
+  if (SUBS[ui.sub]) return `<div class="narrow">${back()}${pageHead()}${SUBS[ui.sub]()}</div>`;
   const groups = [...new Set(PAGES.map(p => p[3]))];
   return `<div class="narrow">${backupNotice()}${groups.map(g => `<h3 class="grp">${esc(t(g))}</h3><div class="tiles">${PAGES.filter(p => p[3] === g).map(p => pageBtn(p, 'tile')).join('')}</div>`).join('')}
     <p class="foot">${esc(t('app'))} ${APP_VERSION}</p></div>`;
@@ -1063,7 +1066,8 @@ SUBS.accounts = () => {
   return `${mine.length > 1 ? `<div class="chips">${mine.map(([k, l]) => chipBtn('acct', k, t(l), ui.acct === k)).join('')}</div>` : ''}
   ${ui.acct === 'sale' || ui.acct === 'ptx' ? plantCards() : ''}
   ${ui.acct === 'stock' && stockNow().length ? `<div class="card"><div class="card-h"><h2>${esc(t('stockInHand'))}</h2></div><dl class="kv">${stockNow().map(([k, q]) => `<dt>${esc(k)}</dt><dd class="${q < 0 ? 'neg' : ''}">${r2(q)}</dd>`).join('')}</dl></div>` : ''}
-  <div class="toolbar"><span class="grow muted num small">${rows.length ? money(sum(rows, 'amount')) : ''}</span>
+  ${rows.length ? `<div class="acsum"><span class="stat-ic">${ic({ txn: 'hand-coins', expense: 'wallet', sale: 'truck', ptx: 'bank', loan: 'bank', stock: 'package' }[ui.acct] || 'wallet')}</span><div><span>${esc(t('total'))}</span><b class="num">${money(sum(rows, 'amount'))}</b></div><small class="num">${rows.length} ${esc(t('entriesN'))}</small></div>` : ''}
+  <div class="toolbar acts">
     ${ui.acct === 'txn' ? `<button class="btn" data-act="addRec" data-kind="product">${ic('package')}${esc(t('addProduct'))}</button>` : ''}
     ${ui.acct === 'stock' ? `<button class="btn" data-act="addRec" data-kind="product">${ic('package')}${esc(t('addProduct'))}</button>` : ''}
     ${isPlant ? `<button class="btn${ui.acct === 'ptx' ? ' btn-primary' : ''}" data-act="addRec" data-kind="ptx">${ic('bank')}${esc(t('addPlantTxn'))}</button><button class="btn${ui.acct === 'sale' ? ' btn-primary' : ''}" data-act="addRec" data-kind="sale">${ic('truck')}${esc(t('addSale'))}</button>`
@@ -1216,7 +1220,7 @@ function removeDemo() {
   for (const k of ['farmers', 'milk', 'txns', 'expenses', 'sales']) db[k] = db[k].filter(keep);
   if (db.settings.dairyName === 'Demo Dairy') db.settings.dairyName = '';
 }
-const demoCard = () => `<div class="card"><div class="card-h"><h2>${esc(t('demoTitle'))}</h2></div><p class="note">${esc(t('demoNote'))}</p>
+const demoCard = () => `<div class="card">${hic('users', t('demoTitle'))}<p class="note">${esc(t('demoNote'))}</p>
     ${hasDemo() ? `<button class="btn btn-danger" data-act="demoRemove">${ic('trash-2')}${esc(t('demoRemove'))}</button>` : `<button class="btn" data-act="demoLoad">${ic('users')}${esc(t('demoLoad'))}</button>`}</div>`;
 
 SUBS.history = () => {
@@ -1228,25 +1232,26 @@ SUBS.history = () => {
 };
 function lockCard() {
   const c = lockCfg();
-  return `<div class="card"><div class="card-h"><h2>${esc(t('appLock'))}</h2>${c.owner ? `<span class="pill ok">${esc(t('st_active'))}</span>` : ''}</div><p class="note">${esc(t('lockNote'))}</p>
+  return `<div class="card">${hic('lock', t('appLock'), c.owner ? `<span class="pill ok">${esc(t('st_active'))}</span>` : '')}<p class="note">${esc(t('lockNote'))}</p>
     <div class="row2"><label>${esc(t('ownerPin'))}<input id="lkOwner" type="password" inputmode="numeric" autocomplete="new-password" maxlength="8" placeholder="${c.owner ? '••••' : ''}"></label>
       <label>${esc(t('staffPin'))}<input id="lkStaff" type="password" inputmode="numeric" autocomplete="new-password" maxlength="8" placeholder="${c.staff ? '••••' : ''}"></label></div>
     <div class="actions top0"><button class="btn btn-primary" data-act="lockSave">${ic('lock')}${esc(t('savePins'))}</button>
       ${c.owner ? `<button class="btn" data-act="lockNow">${esc(t('lockNow'))}</button><button class="btn btn-danger" data-act="lockOff">${esc(t('removeLock'))}</button>` : ''}</div></div>`;
 }
 
-SUBS.backup = () => `<div class="card">
+SUBS.backup = () => `<div class="card">${hic('database-backup', t('backup'))}
     <p class="note">${esc(t('dataNote'))}</p>
     <p class="note">${esc(t('lastBackup'))}: <b class="ink">${db.settings.lastBackup ? esc(fdate(db.settings.lastBackup.slice(0, 10))) : esc(t('never'))}</b></p>
     <div class="actions"><button class="btn btn-primary" data-act="backup">${ic('download')}${esc(t('downloadBackup'))}</button><button class="btn" data-act="restore">${ic('upload')}${esc(t('restoreBackup'))}</button></div></div>${demoCard()}`;
 
-SUBS.settings = () => { const s = db.settings; return `<div class="card">
+SUBS.settings = () => { const s = db.settings; return `<div class="card">${hic('storefront', t('dairyDetails'))}
     <div class="lab"><span>${esc(t('dairyLogo'))}</span><div class="photo-row"><span class="logo big pic">${brandMark()}</span>
       <button type="button" class="btn btn-sm" data-act="logoPick">${ic('upload')}${esc(t(hasLogo() ? 'changeLogo' : 'addLogo'))}</button>
       ${hasLogo() ? `<button type="button" class="btn btn-sm btn-danger" data-act="logoClear" aria-label="${esc(t('removePhoto'))}">${ic('trash-2')}</button>` : ''}</div></div>
     <label class="field">${esc(t('dairyName'))}<input id="sName" value="${esc(s.dairyName)}" maxlength="60" autocomplete="organization"></label>
     <label class="field">${esc(t('receiptLine'))}<input id="sLine" value="${esc(s.receiptLine || '')}" maxlength="70" autocomplete="off"></label>
-    <p class="note">${esc(t('logoNote'))}</p>
+    <p class="note">${esc(t('logoNote'))}</p></div>
+    <div class="card">${hic('sliders-horizontal', t('preferences'))}
     <div class="row2">
       <label>${esc(t('language'))}<select id="sLang">${Object.keys(I18N).map(k => `<option value="${k}"${s.lang === k ? ' selected' : ''}>${esc(I18N[k]._name)}</option>`).join('')}</select></label>
       <label>${esc(t('billCycle'))}<select id="sCycle">${[[10, 'days10'], [15, 'days15'], [30, 'monthly']].map(([v, l]) => `<option value="${v}"${+s.billDays === v ? ' selected' : ''}>${esc(t(l))}</option>`).join('')}</select></label>
@@ -1255,7 +1260,7 @@ SUBS.settings = () => { const s = db.settings; return `<div class="card">
     <label class="field">${esc(t('qualityBy'))}<select id="sQual"><option value="snf"${s.quality !== 'clr' ? ' selected' : ''}>${esc(t('snf'))}</option><option value="clr"${s.quality === 'clr' ? ' selected' : ''}>${esc(t('clrFull'))}</option></select></label>
     <label class="field">${esc(t('theme'))}<select id="sTheme">${[['auto', 'themeAuto'], ['light', 'themeLight'], ['dark', 'themeDark']].map(([v, l]) => `<option value="${v}"${s.theme === v ? ' selected' : ''}>${esc(t(l))}</option>`).join('')}</select></label>
     <button class="btn btn-primary btn-lg" data-act="saveSettings">${ic('check')}${esc(t('save'))}</button></div>
-    ${btCard()}${lockCard()}<div class="card"><p class="note">${esc(t('storageUsed'))}: <b class="ink num">${(Store.size() / 1048576).toFixed(2)} MB</b></p><button class="btn btn-danger" data-act="deleteAll">${ic('trash-2')}${esc(t('deleteAll'))}</button></div>`; };
+    ${btCard()}${lockCard()}<div class="card">${hic('database-backup', t('dataStorage'))}<p class="note">${esc(t('storageUsed'))}: <b class="ink num">${(Store.size() / 1048576).toFixed(2)} MB</b></p><button class="btn btn-danger" data-act="deleteAll">${ic('trash-2')}${esc(t('deleteAll'))}</button></div>`; };
 
 /* ---------- entry form ---------- */
 function entryVals() {

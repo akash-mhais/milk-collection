@@ -935,6 +935,33 @@ body{padding-bottom:calc(70px + 28px + env(safe-area-inset-bottom))}
 }
 
 
+/* More pages and Settings */
+.pghead{display:flex;align-items:center;gap:12px;margin:0 0 14px;padding:14px;border-radius:22px;background:var(--accent-soft);border:1px solid color-mix(in srgb,var(--accent) 20%,transparent)}
+.pghead .stat-ic{flex:none;width:50px;height:50px;margin:0;background:var(--surface);color:var(--accent-hi)}
+.pghead .stat-ic .ic{width:26px;height:26px}
+.pghead div{min-width:0}
+.pghead b{display:block;font:800 19px/1.2 var(--fh);color:var(--ink)}
+.pghead p{margin:0;font:600 14.5px/1.4 var(--fh);color:var(--accent-hi)}
+.card-h.ich{margin-bottom:12px}
+.card-h.ich h2{display:flex;align-items:center;gap:10px}
+.hic{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:50%;background:var(--accent-soft);color:var(--accent-hi)}
+.hic .ic{width:19px;height:19px}
+.card .note{color:var(--ink2)}
+.card .btn-lg{width:100%}
+.kv{gap:12px 14px}
+.kv dt{color:var(--ink2)}
+.kv .tot{color:var(--accent-hi)}
+.photo-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.acsum{display:flex;align-items:center;gap:12px;margin:0 0 12px;padding:14px;border:1px solid var(--line);border-radius:20px;background:var(--surface);box-shadow:var(--shadow)}
+.acsum .stat-ic{flex:none;width:46px;height:46px;margin:0}
+.acsum>div{flex:1;min-width:0}
+.acsum span{display:block;font-size:13px;color:var(--muted)}
+.acsum b{display:block;font:800 22px/1.2 var(--fh);color:var(--ink);overflow-wrap:anywhere}
+.acsum small{flex:none;padding:4px 10px;border-radius:999px;background:var(--accent-soft);color:var(--accent-hi);font-weight:600;font-size:12.5px}
+.toolbar.acts{justify-content:stretch}
+.toolbar.acts .btn{flex:1 1 auto}
+.list.hist .stat-ic.bad{background:var(--neg-soft);color:var(--neg)}
+
 /* ---------- phones: everything fits the screen ---------- */
 .start .btn,.start-card .btn{max-width:100%;white-space:normal;height:auto;min-height:52px;padding-top:10px;padding-bottom:10px;line-height:1.25;text-align:center}
 .start-card{min-width:0;max-width:100%}
