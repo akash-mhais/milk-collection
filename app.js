@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '9.5.0';
+const APP_VERSION = '9.6.0';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -1322,7 +1322,7 @@ function billText(b, from, to) {
     `${t('paid')}: ${money(b.paid)}`, `*${t('netPayable')}: ${money(b.net)}*`, b.advLeft > 0 ? `${t('advLeft')}: ${money(b.advLeft)}` : '', b.feedLeft > 0 ? `${t('feedLeft')}: ${money(b.feedLeft)}` : ''].filter(Boolean).join('\n');
 }
 /** Farmer bill in muster layout: one row per date, morning and evening side by side. */
-function billHtml(b, from, to) {
+function billHtml(b, from, to, part) {
   const days = {};
   for (const m of b.pm) { const d = (days[m.date] = days[m.date] || {}); (d[m.session] = d[m.session] || []).push(m); }
   const span = Math.round((toDate(to) - toDate(from)) / 864e5) + 1;
@@ -1336,15 +1336,17 @@ function billHtml(b, from, to) {
   };
   const head = `<th>${esc(t('litres'))}</th><th>${esc(t('fat'))}</th><th>${esc(t('snf'))}</th><th>${esc(t('rate'))}</th><th class="e">${esc(t('amount'))}</th>`;
   const f = b.f;
+  const muster = `<div class="tablewrap"><table class="muster">
+      <thead><tr><th rowspan="2" class="d">${esc(t('date'))}</th><th colspan="5" class="mh">${esc(t('morning'))}</th><th colspan="5" class="eh">${esc(t('evening'))}</th></tr><tr>${head}${head}</tr></thead>
+      <tbody>${dates.map(d => `<tr><td class="d">${esc(fday(d))}</td>${cells(days[d]?.M)}${cells(days[d]?.E)}</tr>`).join('')}</tbody>
+      <tfoot><tr><td class="d">${esc(t('total'))}</td>${cells(b.pm.filter(m => m.session === 'M'))}${cells(b.pm.filter(m => m.session === 'E'))}</tr></tfoot></table></div>`;
+  if (part === 'muster') return muster;
   return `<div class="billdoc bill">
     <div class="bill-head"><div class="bill-brand">${hasLogo() ? `<img src="${esc(db.settings.logo)}" alt="">` : ''}<div><h3>${esc(db.settings.dairyName || t('app'))}</h3><span>${esc(db.settings.receiptLine || t('milkBill'))}</span></div></div>
       <div class="r"><b>${esc(fday(from))} – ${esc(fdate(to))}</b><span>${esc(t('billDate'))}: ${esc(fdate(today()))}</span></div></div>
     <div class="bill-party"><span class="lbl">${esc(t('farmer'))}</span><b>${esc(f.code)} · ${esc(f.name)}</b>
       <span>${esc([f.village, f.phone, t(f.type || 'cow')].filter(Boolean).join(' · '))}</span></div>
-    <div class="tablewrap"><table class="muster">
-      <thead><tr><th rowspan="2" class="d">${esc(t('date'))}</th><th colspan="5">${esc(t('morning'))}</th><th colspan="5">${esc(t('evening'))}</th></tr><tr>${head}${head}</tr></thead>
-      <tbody>${dates.map(d => `<tr><td class="d">${esc(fday(d))}</td>${cells(days[d]?.M)}${cells(days[d]?.E)}</tr>`).join('')}</tbody>
-      <tfoot><tr><td class="d">${esc(t('total'))}</td>${cells(b.pm.filter(m => m.session === 'M'))}${cells(b.pm.filter(m => m.session === 'E'))}</tr></tfoot></table></div>
+    ${muster}
     <div class="bill-foot">
       <div>${b.pt.some(x => !GIVEN.has(x.type)) ? `<table class="ded"><thead><tr><th>${esc(t('date'))}</th><th>${esc(t('note'))}</th><th class="r">${esc(t('amount'))}</th></tr></thead>
         <tbody>${b.pt.filter(x => !GIVEN.has(x.type)).map(x => `<tr><td class="nw">${esc(fday(x.date))}</td><td>${esc([t('s_' + x.type), x.note].filter(Boolean).join(' · '))}</td><td class="r">${x.type === 'bonus' ? '+' : '−'}${r2(x.amount).toFixed(2)}</td></tr>`).join('')}</tbody></table>` : ''}</div>
@@ -1358,6 +1360,36 @@ function billHtml(b, from, to) {
         ${b.advLeft > 0 || b.adv ? `<dt>${esc(t('advLeft'))}</dt><dd>${money(b.advLeft)}</dd>` : ''}${b.feedLeft > 0 || b.feed ? `<dt>${esc(t('feedLeft'))}</dt><dd>${money(b.feedLeft)}</dd>` : ''}</dl>
     </div>
     <div class="bill-sign"><span>${esc(t('farmerSign'))}</span><span>${esc(t('dairySign'))}</span></div></div>`;
+}
+
+/** On-screen bill: same figures as the printed bill, in the app's card layout. */
+function billView(b, from, to) {
+  const f = b.f, ms = b.pm, days = new Set(ms.map(m => m.date)).size;
+  const wavg = k => { const r = ms.filter(m => num(m[k]) > 0), w = sum(r, 'qty'); return w ? (r.reduce((x, m) => x + num(m[k]) * num(m.qty), 0) / w).toFixed(1) : '–'; };
+  const st = b.net > 0 ? `<span class="badge line warn">${esc(t('due'))}</span>` : b.net < 0 ? `<span class="badge neg">${esc(t('farmerOwes'))}</span>` : `<span class="badge">${esc(t('paid'))}</span>`;
+  const row = (icon, label, val, cls = '') => `<li><span class="bvi${cls ? ' ' + cls : ''}">${ic(icon)}</span><span class="grow">${esc(label)}</span><b class="num${cls ? ' ' + cls : ''}">${val}</b></li>`;
+  const pt = b.pt.filter(x => !GIVEN.has(x.type));
+  return `<div class="bv">
+    <div class="bv-top">${avatar(f)}<div class="grow"><b>${esc(f.name)}</b><small><span class="num">#${esc(f.code)}</span>${esc([f.village, t(f.type || 'cow')].filter(Boolean).map(x => ' · ' + x).join(''))}</small></div>${st}</div>
+    <div class="bv-period">${ic('calendar-dots')}<span>${esc(fday(from))} – ${esc(fdate(to))}</span><small>${esc(t('billDate'))}: ${esc(fdate(today()))}</small></div>
+    <div class="sumboxes"><div class="sumbox main${b.net < 0 ? ' neg' : ''}"><b class="num">${money(Math.abs(b.net))}</b><span>${esc(t(b.net < 0 ? 'farmerOwes' : 'netPayable'))}</span></div>
+      <div class="sumbox"><b class="num">${rs0(b.paid)}</b><span>${esc(t('paid'))}</span></div></div>
+    <div class="ovgrid">${ovTile('droplet', t('totalMilk'), qtyf(b.litres) + ' L', `${days} ${t('daysPoured')}`)}${ovTile('indian-rupee', t('milkAmt'), rs0(b.milkAmt), b.litres ? `${t('avgRate')} ${money(b.milkAmt / b.litres)}` : '')}</div>
+    ${secH(t('billBreakup'))}
+    <div class="card flush"><ul class="bvlist">
+      ${row('droplet', t('milkAmt'), money(b.milkAmt))}
+      ${b.bonus ? row('trending-up', t('bonus'), '+' + money(b.bonus), 'pos') : ''}
+      ${row('wallet', t('opening'), money(b.opening))}
+      ${b.ded ? row('scales', t('s_deduction'), minus(b.ded), 'neg') : ''}
+      ${b.cut ? row('hand-coins', t('s_advcut'), minus(b.cut), 'neg') : ''}
+      ${b.fcut ? row('leaf', t('s_feedcut'), minus(b.fcut), 'neg') : ''}
+      ${row('circle-check', t('paid'), minus(b.paid), 'neg')}
+      <li class="tot"><span class="grow">${esc(t(b.net < 0 ? 'farmerOwes' : 'netPayable'))}</span><b class="num">${money(Math.abs(b.net))}</b></li>
+      ${b.advLeft > 0 || b.adv ? row('hand-coins', t('advLeft'), money(b.advLeft)) : ''}
+      ${b.feedLeft > 0 || b.feed ? row('leaf', t('feedLeft'), money(b.feedLeft)) : ''}</ul></div>
+    ${pt.length ? `${secH(t('billDeductions'), `<span class="badge">${pt.length}</span>`)}<div class="card flush"><ul class="list">${pt.map(x => `<li><div class="grow"><b>${esc(t('s_' + x.type))}</b><small>${esc(fday(x.date))}${x.note ? ' · ' + esc(x.note) : ''}</small></div><div class="amt num${x.type === 'bonus' ? '' : ' neg'}">${x.type === 'bonus' ? '+' : '−'}${money(x.amount)}</div></li>`).join('')}</ul></div>` : ''}
+    ${secH(t('dailyMilk'), `<span class="badge line">${esc(t('fat'))} ${wavg('fat')} · ${esc(t('snf'))} ${wavg('snf')}</span>`)}
+    <div class="card flush bvtable">${billHtml(b, from, to, 'muster')}</div></div>`;
 }
 
 /* ---------- record forms (farmer, txn, expense, sale) ---------- */
@@ -1580,11 +1612,11 @@ const ACT = {
   },
   viewBill: d => {
     const b = billFor(farmerById(d.id), ui.billFrom, ui.billTo);
-    openDlg(sheetHead(esc(t('bill'))) + billHtml(b, ui.billFrom, ui.billTo) + `<div class="actions end">
+    openDlg(sheetHead(esc(t('bill'))) + billView(b, ui.billFrom, ui.billTo) + `<div class="bvacts">
       ${b.net > 0 && b.f.upi ? `<a class="btn" href="upi://pay?pa=${encodeURIComponent(b.f.upi)}&amp;pn=${encodeURIComponent(b.f.name)}&amp;am=${b.net.toFixed(2)}&amp;cu=INR">${ic('banknote')}${esc(t('payUpi'))}</a>` : ''}
       <button class="btn" data-act="printBill" data-id="${d.id}">${ic('printer')}${esc(t('print'))}</button>
       ${btNative() ? `<button class="btn" data-act="btBill" data-id="${d.id}">${ic('bluetooth')}${esc(t('btPrintBtn'))}</button>` : ''}
-      <button class="btn btn-primary" data-act="waBill" data-id="${d.id}">${ic('send')}${esc(t('sendBill'))}</button></div>`);
+      <button class="btn btn-primary" data-act="waBill" data-id="${d.id}">${ic('whatsapp')}${esc(t('sendBill'))}</button></div>`);
   },
   printBill: d => printHtml(billHtml(billFor(farmerById(d.id), ui.billFrom, ui.billTo), ui.billFrom, ui.billTo)),
   printAll: () => printHtml(billsFor(ui.billFrom, ui.billTo).map(b => billHtml(b, ui.billFrom, ui.billTo)).join('')),
