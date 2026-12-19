@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '8.6.1';
+const APP_VERSION = '9.0.0';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -16,6 +16,7 @@ const num = v => { const n = parseFloat(v); return isFinite(n) ? n : 0; };
 const r2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
 const money = n => (r2(n) < 0 ? '−' : '') + '₹' + Math.abs(r2(n)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 /** Big totals in narrow summary cards drop the paise so they fit: ₹61,140 instead of ₹61,140.14. */
+const rs0 = n => (r2(n) < 0 ? '−' : '') + '₹' + Math.round(Math.abs(n)).toLocaleString('en-IN');   // whole rupees, for big numbers
 const moneyShort = n => Math.abs(r2(n)) >= 10000 ? money(Math.round(n)).replace(/\.00$/, '') : money(n);
 const minus = n => money(-Math.abs(n) || 0);
 const qtyf = n => r2(n).toFixed(2);
@@ -72,7 +73,7 @@ const fdate = s => s ? new Intl.DateTimeFormat(locale(), { day: 'numeric', month
 const fday = s => s ? new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short' }).format(toDate(s)) : '';
 
 const ui = {
-  tab: 'home', sub: '', fFilter: 'all', date: today(), session: new Date().getHours() < 13 ? 'M' : 'E',
+  tab: 'home', sub: '', fFilter: 'all', bFilter: 'all', date: today(), session: new Date().getHours() < 13 ? 'M' : 'E',
   editMilk: null, rateTouched: false, search: '', acct: 'txn',
   billFrom: '', billTo: '', repFrom: '', repTo: '', form: null, lastSlip: null,
   bonFrom: '', bonTo: '', bonRate: '', rateType: 'cow', authTab: 'phone', otpFor: '', farmer: '', fTab: 'milk', fp: 'thisCycle', role: 'owner', rateEdit: 'now'
@@ -290,13 +291,19 @@ function pickStart() {
 }
 const langChips = () => `<div class="chips center">${Object.keys(I18N).map(k => chipBtn('startLang', k, I18N[k]._name, db.settings.lang === k)).join('')}</div>`;
 function startHtml() {
-  const brand = `<div class="start-brand"><span class="logo big pic">${brandMark()}</span><h1>${esc(t('app'))}</h1><p>${esc(t('startTag'))}</p></div>`;
-  if (ui.start === 'choose') return `<div class="start">${langChips()}${brand}
+  const trust = `<div class="trust"><span>${ic('cloud-off')}${esc(t('trustOffline'))}</span><span>${ic('lock')}${esc(t('trustSafe'))}</span><span>${ic('cow')}${esc(t('trustFarmer'))}</span></div>`;
+  if (ui.start === 'choose') return `<div class="start">${langChips()}<div class="start-card">
+    <div class="brandrow"><span><b>${esc(t('app'))}</b><small>${esc(t('startTag'))}</small></span></div>
+    <img class="hero-pic" src="icons/icon-512.png" alt="">
+    <h1 class="start-title">${esc(t('welcome'))}</h1>
     <p class="start-q">${esc(t('whoAreYou'))}</p>
     <button class="role" data-act="roleDairy"><span class="stat-ic">${ic('storefront')}</span><span class="grow"><b>${esc(t('roleDairy'))}</b><small>${esc(t('roleDairyNote'))}</small></span>${ic('chevron-right', 'chev')}</button>
-    <button class="role" data-act="roleFarmer"><span class="stat-ic alt">${ic('cow')}</span><span class="grow"><b>${esc(t('roleFarmer'))}</b><small>${esc(t('roleFarmerNote'))}</small></span>${ic('chevron-right', 'chev')}</button></div>`;
-  return `<div class="start">${brand}
-    <p class="start-q">${esc(t('dairySignIn'))}</p>
+    <button class="role" data-act="roleFarmer"><span class="stat-ic alt">${ic('cow')}</span><span class="grow"><b>${esc(t('roleFarmer'))}</b><small>${esc(t('roleFarmerNote'))}</small></span>${ic('chevron-right', 'chev')}</button>
+    ${trust}</div></div>`;
+  return `<div class="start"><div class="start-card">
+    <div class="brandrow"><img src="icons/logo.png" alt=""><span><b>${esc(t('app'))}</b><small>${esc(t('startTag'))}</small></span></div>
+    <h1 class="start-title">${esc(t('welcomeBack'))}</h1>
+    <p class="start-sub">${esc(t('signInSub'))}</p>
     <button class="btn btn-lg gbtn" data-act="authGoogle">${G_LOGO}${esc(t('withGoogle'))}</button>
     <details class="more-ways"><summary>${esc(t('useEmail'))}</summary>
       <form id="authForm" novalidate>
@@ -305,7 +312,8 @@ function startHtml() {
         <button class="btn btn-primary btn-lg" data-act="signIn">${esc(t('signIn'))}</button>
         <div class="actions fill"><button type="button" class="btn" data-act="signUp">${esc(t('createAccount'))}</button><button type="button" class="btn" data-act="forgot">${esc(t('forgot'))}</button></div></form></details>
     <p class="note center">${esc(t('sameMethod'))}</p>
-    <div class="start-links"><button class="linkbtn" data-act="noAccount">${esc(t('noAccount'))}</button><button class="linkbtn" data-act="roleBack">${ic('arrow-left')}${esc(t('back'))}</button></div></div>`;
+    <div class="start-links"><button class="linkbtn" data-act="noAccount">${esc(t('noAccount'))}</button><button class="linkbtn" data-act="roleBack">${ic('arrow-left')}${esc(t('back'))}</button></div>
+    ${trust}</div></div>`;
 }
 
 /* ---------- app lock and staff mode (per device) ---------- */
@@ -315,7 +323,7 @@ const pinHash = async p => [...new Uint8Array(await crypto.subtle.digest('SHA-25
 const isStaff = () => ui.role === 'staff';
 const STAFF_TABS = ['home', 'entry', 'farmers'];
 // What a staff PIN may do: take milk entries and look up farmers. Everything about money and settings stays with the owner.
-const STAFF_OK = new Set(['tab', 'session', 'day', 'picker', 'pick', 'saveMilk', 'editMilk', 'openMilk', 'cancelEdit', 'addFarmer', 'closeDlg', 'passbook', 'farmerBack',
+const STAFF_OK = new Set(['homePend', 'tab', 'session', 'day', 'picker', 'pick', 'saveMilk', 'editMilk', 'openMilk', 'cancelEdit', 'addFarmer', 'closeDlg', 'passbook', 'farmerBack',
   'fp', 'toggleTheme', 'waSlip', 'shiftPrint', 'shiftShare', 'lockNow', 'photoPick', 'photoClear', 'fFilter', 'btPrint', 'kp', 'homeShift', 'btShift', 'btUse', 'btChoose', 'btOpenSettings']);
 let hiddenAt = 0;
 function showLock(msg = '') {
@@ -346,7 +354,7 @@ const recLine = (kind, x) => kind === 'farmer' ? `${x.code} · ${x.name}`
         : `${fday(x.date)} · ${x.item || x.note || ''} ${money(x.amount || 0)}`;
 
 /* ---------- receipt pictures for WhatsApp (drawn on a canvas, no outside library) ---------- */
-const PIC = { ink: '#131514', muted: '#7c8780', line: '#dfe6e1', soft: '#f1f4f2', navy: '#131514', accent: '#131514', pos: '#15851a', posSoft: '#e5f5e2', warn: '#5f5200' };
+const PIC = { ink: '#14302a', muted: '#748680', line: '#dfe6dc', soft: '#eef6ef', navy: '#14302a', accent: '#2f855f', pos: '#1e8a4c', posSoft: '#ddf1e3', warn: '#93620a' };
 const picFont = (px, w = 500) => `${w} ${px}px Poppins, "Hind Vadodara", Hind, "Noto Sans", "Noto Sans Devanagari", "Noto Sans Gujarati", system-ui, sans-serif`;
 /** Small helper bound to one canvas: text(str, xPos, yPos, size, options). */
 function picPen(x) {
@@ -661,7 +669,7 @@ const signInNotice = () => Sync.configured() && !Sync.signedIn() ? `<div class="
 const backupNotice = () => backupStale() ? `<div class="notice">${ic('triangle-alert')}<span>${esc(t('backupHint'))}</span><button class="btn btn-sm" data-act="backup">${esc(t('backupNow'))}</button></div>` : '';
 
 /* ---------- views ---------- */
-const TABS = [['home', 'house'], ['entry', 'plus'], ['farmers', 'users'], ['bills', 'receipt-text'], ['more', 'settings']];
+const TABS = [['home', 'house'], ['entry', 'plus'], ['farmers', 'users'], ['bills', 'receipt-text'], ['more', 'dots-three']];
 const VIEWS = {};
 
 VIEWS.home = () => {
@@ -672,46 +680,51 @@ VIEWS.home = () => {
        <button class="btn" data-act="demoLoad">${ic('users')}${esc(t('demoLoad'))}</button>
        ${Sync.configured() && !Sync.signedIn() ? `<button class="btn" data-act="goSub" data-v="sync">${ic('cloud')}${esc(t('haveAccount'))}</button>` : ''}`)}</div></div>`;
   }
-  const td = today(), tl = db.milk.filter(m => m.date === td), sess = new Date().getHours() < 13 ? 'M' : 'E';
-  const sl = tl.filter(m => m.session === sess), other = tl.filter(m => m.session !== sess);
+  const td = today(), yd = addDays(td, -1), tl = db.milk.filter(m => m.date === td), yl = db.milk.filter(m => m.date === yd);
+  const sess = new Date().getHours() < 13 ? 'M' : 'E', osess = sess === 'M' ? 'E' : 'M';
+  const sl = tl.filter(m => m.session === sess), ol = tl.filter(m => m.session === osess);
+  const active = db.farmers.filter(f => f.status !== 'inactive').length, staff = isStaff();
+  const pend = pendingFor(td, sess), recent = db.milk.slice(-5).reverse();
+  const [cf, ct] = cyclePeriod(), due = staff ? [] : billsFor(cf, ct).filter(b => b.net > 0);
+  const cycleL = sum(db.milk.filter(m => m.date >= cf && m.date <= ct), 'qty');
   const fatRows = sl.filter(m => num(m.fat) > 0), fatQty = sum(fatRows, 'qty');
   const avgFat = fatQty ? (fatRows.reduce((s, m) => s + num(m.fat) * num(m.qty), 0) / fatQty).toFixed(1) : '–';
-  const active = db.farmers.filter(f => f.status !== 'inactive').length;
-  const pend = pendingFor(td, sess), recent = db.milk.slice(-4).reverse();
-  const [cf, ct] = cyclePeriod(), due = isStaff() ? [] : billsFor(cf, ct).filter(b => b.net > 0);
-  const act = (icon, label, a, v, extra = '') => `<button class="qa" data-act="${a}"${v ? ` data-v="${v}"` : ''}${extra}><span class="stat-ic">${ic(icon)}</span><span>${esc(label)}</span></button>`;
-  const hr = new Date().getHours(), osess = sess === 'M' ? 'E' : 'M';
-  const sc = (icon, label, a2, v, extra = '') => `<button class="sc" data-act="${a2}"${v ? ` data-v="${v}"` : ''}${extra}><span class="stat-ic">${ic(icon)}</span><span>${esc(label)}</span></button>`;
-  const wa = (icon, label, a2, v) => `<button data-act="${a2}"${v ? ` data-v="${v}"` : ''}>${ic(icon)}<span>${esc(label)}</span></button>`;
-  const poured = new Set(sl.map(m => m.farmer)).size, lg = db.settings.logo;
+  const diff = r2(sum(tl, 'qty') - sum(yl, 'qty')), farmersIn = l => new Set(l.map(m => m.farmer)).size;
+  const ov = (icon, label, value, note, cls = '', go = '') => `<${go ? 'button' : 'div'} class="ov"${go}>${ic(icon)}<span class="l">${esc(label)}</span><b class="num${String(value).length > 9 ? ' sm' : ''}">${value}</b><small class="${cls}">${esc(note)}</small></${go ? 'button' : 'div'}>`;
   return `${backupNotice()}${signInNotice()}
+  <h2 class="ptitle">${esc(t('todayOverview'))}</h2>
+  <p class="pdate">${ic('calendar-dots')}<b>${esc(t('date'))}</b>· ${esc(fdate(td))}</p>
+  <div class="ovgrid">
+    ${ov('droplet', t('totalMilk'), qtyf(sum(tl, 'qty')) + ' L', yl.length ? `${diff >= 0 ? '+' : '−'}${qtyf(Math.abs(diff))} L ${t('vsYesterday')}` : t('today'), yl.length ? (diff >= 0 ? 'up' : 'down') : '')}
+    ${ov('users', t('poured'), `${farmersIn(tl)} / ${active}`, t('activeToday'), '', ' data-act="tab" data-v="farmers"')}
+    ${staff ? ov('flask', t('avgFat'), avgFat, sessName(sess)) : ov('banknote', t('totalPayableShort'), rs0(sum(due, 'net')), `${due.length} ${t('farmers')}`, '', ' data-act="tab" data-v="bills"')}
+    ${ov('calendar', t('thisCycle'), `${fday(cf)} – ${fday(ct)}`, `${qtyf(cycleL)} L`)}
+  </div>
   <div class="dash"><div>
-    <div class="greet"><span class="logo${lg ? ' pic' : ''}">${lg ? `<img src="${esc(lg)}" alt="">` : ic('droplet')}</span><span><small>${esc(t(hr < 12 ? 'goodMorning' : hr < 17 ? 'goodAfternoon' : 'goodEvening'))}</small><b>${esc(db.settings.dairyName || t('app'))}</b></span></div>
-    <section class="wallet">
-      <div class="wl"><span class="k">${ic(sess === 'M' ? 'sun' : 'moon')}${esc(sessName(sess))}</span>
-        <small class="num">${esc(fday(td))} · ${poured} / ${active} ${esc(t('farmers'))}</small>
-        <b class="n num">${qtyf(sum(sl, 'qty'))}<small> L</small></b><span class="s num">${money(sum(sl, 'amount'))}</span>
-        <i class="pr"><i style="width:${active ? Math.min(100, Math.round(poured / active * 100)) : 0}%"></i></i></div>
-      <div class="wacts">${wa('plus', t('entry'), 'tab', 'entry')}${isStaff() ? wa('users', t('farmers'), 'tab', 'farmers') : wa('receipt-text', t('bills'), 'tab', 'bills')}${wa('printer', t('shiftReport'), 'homeShift')}</div>
+    <section class="shift"><h2>${ic(sess === 'M' ? 'sun' : 'moon')}${esc(t('shiftDetails'))}</h2><small>${esc(sessName(sess))} · ${esc(fday(td))}</small>
+      <div class="sboxes"><div class="sbox">${ic('milk')}<div><span>${esc(t('totalMilk'))}</span><b class="num">${qtyf(sum(sl, 'qty'))} L</b></div></div>
+        <div class="sbox">${ic('users')}<div><span>${esc(t('farmers'))}</span><b class="num">${farmersIn(sl)}</b></div></div></div>
+      <div class="srow"><span>${ic(osess === 'M' ? 'sun' : 'moon')}${esc(sessName(osess))}</span><span class="num">${qtyf(sum(ol, 'qty'))} L · ${farmersIn(ol)} ${esc(t('farmers'))}</span></div>
+      ${staff ? '' : `<div class="srow"><span>${ic('indian-rupee')}${esc(t('amount'))}</span><span class="num">${money(sum(sl, 'amount'))}</span></div>`}
+      ${pend.length ? `<button class="pendbar" data-act="homePend">${ic('clock')}<span><b>${esc(t('pending'))}</b><small>${pend.length} ${esc(t('farmers'))} · ${esc(sessName(sess))}</small></span></button>` : ''}
+      <div class="actions"><button class="btn btn-primary" data-act="tab" data-v="entry">${ic('plus')}${esc(t('newEntry'))}</button><button class="btn" data-act="homeShift">${ic('printer')}${esc(t('shiftReport'))}</button></div>
     </section>
-    ${due.length ? `<button class="payrow2" data-act="tab" data-v="bills"><span class="stat-ic">${ic('wallet')}</span><span class="grow"><b>${esc(t('dueThisCycle'))}</b><small>${due.length} ${esc(t('farmers'))} · ${esc(fday(cf))} – ${esc(fday(ct))}</small></span><span class="amt num">${moneyShort(sum(due, 'net'))}</span></button>` : ''}
-    <div class="sec-h"><span>${esc(t('today'))}</span></div>
-    <div class="mts">
-      <div class="mt"><span class="stat-ic">${ic('droplet')}</span><span class="l">${esc(t('avgFat'))}</span><b class="num">${avgFat}</b></div>
-      <div class="mt"><span class="stat-ic">${ic(osess === 'M' ? 'sun' : 'moon')}</span><span class="l">${esc(sessName(osess))}</span><b class="num">${qtyf(sum(other, 'qty'))} L</b></div>
-      <button class="mt add" data-act="addFarmer">${ic('plus')}<span>${esc(t('addFarmer'))}</span></button>
-    </div>
-    <div class="scs">
-      ${sc('users', t('farmers'), 'tab', 'farmers')}
-      ${isStaff() ? '' : sc('hand-coins', t('s_advance'), 'addRec', '', ' data-kind="txn"')}
-      ${isStaff() ? '' : sc('package', t('s_feed'), 'addRec', '', ' data-kind="product"')}
-      ${isStaff() ? '' : sc('truck', t('plantAcct'), 'page', 'plant')}
+    <div class="sec-h"><span>${esc(t('quickActions'))}</span></div>
+    <div class="qa2grid">
+      ${qaBtn('user-plus', t('addFarmer'), ' data-act="addFarmer"')}
+      ${qaBtn('users', t('farmers'), ' data-act="tab" data-v="farmers"')}
+      ${staff ? '' : qaBtn('hand-coins', t('s_advance'), ' data-act="addRec" data-kind="txn"')}
+      ${staff ? '' : qaBtn('leaf', t('s_feed'), ' data-act="addRec" data-kind="product"')}
+      ${staff ? '' : qaBtn('truck', t('plantAcct'), ' data-act="page" data-v="plant"')}
+      ${staff ? '' : qaBtn('chart-column', t('report'), ' data-act="page" data-v="report"')}
     </div>
   </div><div>
-    <div class="card"><div class="card-h"><h2>${esc(t('pending'))} · ${esc(sessName(sess))}</h2><span class="num">${pend.length}</span></div>${pendingHtml(pend, 12)}</div>
+    <div class="card" id="pendCard"><div class="card-h"><h2>${esc(t('pending'))} · ${esc(sessName(sess))}</h2><span class="num">${pend.length}</span></div>${pendingHtml(pend, 12)}</div>
     <div class="card"><div class="card-h"><h2>${esc(t('last7'))}</h2></div>${chart(addDays(td, -6), td)}</div>
     <div class="card flush"><div class="card-h"><h2>${esc(t('recent'))}</h2></div>
-      ${recent.length ? `<ul class="list">${recent.map(m => milkRow(m, 'openMilk')).join('')}</ul>` : empty('milk', t('noEntries'))}</div>
+      ${recent.length ? `<ul class="list">${recent.map(m => { const f = farmerById(m.farmer); return `<li class="tap" data-act="openMilk" data-id="${m.id}"><span class="okmark">${ic('check')}</span>
+        <div class="grow"><b>${esc(f?.name ?? '—')}</b><small><span class="num">${qtyf(m.qty)} L</span> · ${esc(fday(m.date))} · ${esc(sessName(m.session))}${m.fat ? ' · ' + esc(t('fat')) + ' ' + esc(m.fat) : ''}</small></div>
+        ${staff ? '' : `<div class="amt num">${money(m.amount)}</div>`}</li>`; }).join('')}</ul>` : empty('milk', t('noEntries'))}</div>
   </div></div>`;
 };
 
@@ -786,33 +799,45 @@ VIEWS.farmers = () => {
   ui.farmer = '';
   const bals = db.farmers.map(f => balance(f.id));
   const total = r2(bals.reduce((s, b) => s + Math.max(0, b), 0));
+  const act = db.farmers.filter(f => f.status !== 'inactive').length;
   return `<div class="narrow">
-    <div class="card metrics">${metric(t('farmers'), db.farmers.length)}${isStaff() ? '' : metric(t('totalPayable'), moneyShort(total))}</div>
-    <div class="toolbar"><div class="search">${ic('search')}<input id="fSearch" type="search" placeholder="${esc(t('search'))}" value="${esc(ui.search)}" aria-label="${esc(t('search'))}"></div>
-      <button class="btn btn-primary" data-act="addFarmer" aria-label="${esc(t('addFarmer'))}">${ic('user-plus')}<span>${esc(t('addFarmer'))}</span></button></div>
-    <div class="chips">${chipBtn('fFilter', 'all', `${t('all')} ${db.farmers.length}`, ui.fFilter === 'all')}${chipBtn('fFilter', 'pay', `${t('payable')} ${bals.filter(b => b > 0).length}`, ui.fFilter === 'pay')}${chipBtn('fFilter', 'owes', `${t('farmerOwes')} ${bals.filter(b => b < 0).length}`, ui.fFilter === 'owes')}</div>
-    <div class="card flush" id="fList">${farmerListHtml()}</div></div>`;
+    <div class="fhead"><span class="badge">${ic('leaf')}<span class="num">${act}</span> ${esc(t('st_active'))}</span>${isStaff() ? '' : `<small>${esc(t('totalPayableShort'))}<b class="num">${rs0(total)}</b></small>`}</div>
+    <div class="toolbar"><div class="search">${ic('search')}<input id="fSearch" type="search" placeholder="${esc(t('search'))}" value="${esc(ui.search)}" aria-label="${esc(t('search'))}"></div></div>
+    <div class="chips solid">${chipBtn('fFilter', 'all', `${t('all')} ${db.farmers.length}`, ui.fFilter === 'all')}${chipBtn('fFilter', 'pay', `${t('payable')} ${bals.filter(b => b > 0).length}`, ui.fFilter === 'pay')}${chipBtn('fFilter', 'owes', `${t('farmerOwes')} ${bals.filter(b => b < 0).length}`, ui.fFilter === 'owes')}</div>
+    <div class="card flush" id="fList">${farmerListHtml()}</div>
+    <button class="fab" data-act="addFarmer">${ic('user-plus')}<span>${esc(t('addFarmer'))}</span></button></div>`;
 };
 function farmerListHtml() {
   const list = filterFarmers(ui.search.trim().toLowerCase()).map(f => [f, balance(f.id)])
     .filter(([, b]) => ui.fFilter === 'all' || (ui.fFilter === 'pay' ? b > 0 : b < 0));
   if (!list.length) return empty(db.farmers.length ? 'search' : 'users', t(db.farmers.length ? 'noMatch' : 'noFarmers'));
-  return `<ul class="list">${list.map(([f, b]) => `
-    <li class="tap" data-act="passbook" data-id="${f.id}">${avatar(f)}
-      <div class="grow"><b>${esc(f.name)}</b><small><span class="num">#${esc(f.code)}</span>${esc([f.phone, f.village, t(f.type || 'cow')].filter(Boolean).map(x => ' · ' + x).join(''))}</small></div>
-      <div class="amt">${f.status === 'inactive' ? `<span class="pill neg">${esc(t('st_inactive'))}</span>` : isStaff() ? '' : balHtml(b)}</div>${ic('chevron-right', 'chev')}</li>`).join('')}</ul>`;
+  const td = today(), sess = new Date().getHours() < 13 ? 'M' : 'E', tm = {};
+  for (const m of db.milk) if (m.date === td) (tm[m.farmer] ||= []).push(m);
+  return `<ul class="list">${list.map(([f, b]) => {
+    const ms = tm[f.id] || [], inSess = ms.some(m => m.session === sess);
+    const badge = f.status === 'inactive' ? `<span class="badge neg">${esc(t('st_inactive'))}</span>`
+      : inSess ? `<span class="badge line">${esc(sessName(sess))}</span>` : `<span class="badge line warn">${esc(t('notYet'))}</span>`;
+    return `<li class="tap fcard" data-act="passbook" data-id="${f.id}"><div class="ftop">${avatar(f)}
+      <div class="grow"><b>${esc(f.name)}</b><small><span class="num">#${esc(f.code)}</span>${esc([f.village, t(f.type || 'cow')].filter(Boolean).map(x => ' · ' + x).join(''))}</small>
+        ${ms.length ? `<span class="today">${ic('droplet')}${esc([...new Set(ms.map(m => sessName(m.session)))].join(' + '))} · <span class="num">${qtyf(sum(ms, 'qty'))} L</span></span>` : `<span class="today no">${esc(t('notToday'))}</span>`}</div>${badge}</div>
+      <div class="fbot">${isStaff() ? `<span class="lbl">${esc(t(f.type || 'cow'))}</span>` : `<span><span class="lbl">${esc(t(b < 0 ? 'farmerOwes' : 'payable'))}</span><b class="num${b < 0 ? ' neg' : ''}">${money(Math.abs(b))}</b></span>`}
+        <button class="btn btn-sm" data-act="pick" data-id="${f.id}">${ic('plus')}${esc(t('entry'))}</button></div></li>`;
+  }).join('')}</ul>`;
 }
 
 function farmerPeriods(f) {
   const first = [...db.milk, ...db.txns].filter(x => x.farmer === f.id).reduce((a, x) => x.date < a ? x.date : a, today());
   return { ...billPresets(), allTime: [first, today()] };
 }
+const profHead = f => `<div class="phead">${avatar(f)}<div class="grow" style="min-width:0"><h2>${esc(f.name)}</h2>
+  <small><span class="act">${esc(t('st_' + (f.status || 'active')))}</span> · <span class="num">#${esc(f.code)}</span>${esc([f.village, t(f.type || 'cow')].filter(Boolean).map(x => ' · ' + x).join(''))}</small></div></div>`;
+const qaBtn = (icon, label, go) => `<button class="qa2"${go}>${ic(icon)}<span>${esc(label)}</span></button>`;
 function staffProfile(f) {
   const periods = farmerPeriods(f), [from, to] = periods[ui.fp] || periods.thisCycle;
   const ms = db.milk.filter(x => x.farmer === f.id && x.date >= from && x.date <= to).sort(byDate).reverse();
   return `<div class="narrow"><button class="back" data-act="farmerBack">${ic('arrow-left')}${esc(t('farmers'))}</button>
-    <div class="card"><div class="prof-h">${avatar(f)}<div class="grow"><h2>${esc(f.name)}</h2><small><span class="num">#${esc(f.code)}</span>${esc([t(f.type || 'cow'), f.village].filter(Boolean).map(x => ' · ' + x).join(''))}</small></div></div>
-      <div class="actions top0"><button class="btn btn-sm btn-primary" data-act="pick" data-id="${f.id}">${ic('plus')}${esc(t('newEntry'))}</button></div></div>
+    ${profHead(f)}
+    <div class="qa2grid">${qaBtn('plus', t('newEntry'), ` data-act="pick" data-id="${f.id}"`)}</div>
     <div class="chips">${Object.keys(periods).map(k => chipBtn('fp', k, t(k), ui.fp === k)).join('')}</div>
     <div class="card metrics">${metric(t('litres'), qtyf(sum(ms, 'qty')) + ' L')}${metric(t('daysPoured'), new Set(ms.map(m => m.date)).size)}</div>
     <div class="card flush">${ms.length ? `<ul class="list">${ms.slice(0, 200).map(m => `<li><span class="code">${ic(m.session === 'M' ? 'sun' : 'moon')}</span>
@@ -832,8 +857,8 @@ function farmerProfile(f) {
     body = `<div class="card flush"><div class="card-h"><h2>${esc(t('milkEntries'))}</h2><span class="num">${ms.length}</span></div>
       ${ms.length ? `<div class="actions pad"><button class="btn btn-sm" data-act="printFarmer">${ic('printer')}${esc(t('printStatement'))}</button><button class="btn btn-sm" data-act="printYear">${ic('calendar')}${esc(t('yearStatement'))}</button></div>
       <ul class="list">${ms.slice(0, 300).map(m => `<li class="tap" data-act="openMilk" data-id="${m.id}"><span class="code">${ic(m.session === 'M' ? 'sun' : 'moon')}</span>
-        <div class="grow"><b>${esc(fday(m.date))} · ${esc(sessName(m.session))}</b><small class="num">${esc(t('fat'))} ${esc(m.fat || '–')} · ${esc(t('snf'))} ${esc(m.snf || '–')} · ${money(m.rate)}</small></div>
-        <div class="amt"><span class="num">${qtyf(m.qty)} L</span><small class="num">${money(m.amount)}</small></div></li>`).join('')}</ul>` : empty('milk', t('noEntries'))}</div>`;
+        <div class="grow"><b>${esc(fday(m.date))}</b><small class="num">${esc(t('fat'))} ${esc(m.fat || '–')} · ${esc(t('snf'))} ${esc(m.snf || '–')} · ${money(m.rate)}</small></div>
+        <div class="amt"><span class="mpill${m.session === 'E' ? ' e' : ''} num">${qtyf(m.qty)} L · ${esc(sessName(m.session))}</span><small class="num">${money(m.amount)}</small></div></li>`).join('')}</ul>` : empty('milk', t('noEntries'))}</div>`;
   } else if (ui.fTab === 'account') {
     const tot = k => sum(ts.filter(x => k.includes(x.type)), 'amount');
     body = `<div class="card metrics three">${metric(t('advLeft'), money(advLeft(f.id)))}${metric(t('feedLeft'), money(feedLeft(f.id)))}${metric(t('paid'), money(tot(['payment'])))}</div>
@@ -854,20 +879,15 @@ function farmerProfile(f) {
       ${row('status', t('st_' + (f.status || 'active')))}${row('joined', f.joined ? fdate(f.joined) : '')}${row('farmerGmail', f.gmail)}${row('upiId', f.upi)}${row('bankName', f.bankName)}${row('bankAcc', f.bankAcc)}${row('ifsc', f.ifsc)}${row('note', f.note)}</dl>
       <div class="actions"><button class="btn btn-primary" data-act="editFarmer" data-id="${f.id}">${ic('pencil')}${esc(t('edit'))}</button></div></div>${portalCard(f)}`;
   }
-  const tel = String(f.phone || '').replace(/[^\d+]/g, '');
+  const tel = String(f.phone || '').replace(/[^\d+]/g, ''), adv = advLeft(f.id), feed = feedLeft(f.id);
   return `<div class="narrow"><button class="back" data-act="farmerBack">${ic('arrow-left')}${esc(t('farmers'))}</button>
-    <div class="card"><div class="prof-h">${avatar(f)}<div class="grow"><h2>${esc(f.name)}</h2>
-        <small><span class="num">#${esc(f.code)}</span>${esc([t(f.type || 'cow'), f.village, f.phone].filter(Boolean).map(x => ' · ' + x).join(''))}</small></div>
-        ${f.status === 'inactive' ? `<span class="pill neg">${esc(t('st_inactive'))}</span>` : ''}</div>
-      <div class="balance"><span class="lbl">${esc(t(bal < 0 ? 'farmerOwes' : 'payable'))}</span><b class="num${bal < 0 ? ' neg' : ''}">${money(Math.abs(bal))}</b>
-        ${advLeft(f.id) > 0 ? `<span class="small">${esc(t('advLeft'))}: <b class="num ink">${money(advLeft(f.id))}</b></span>` : ''}
-        ${feedLeft(f.id) > 0 ? `<span class="small">${esc(t('feedLeft'))}: <b class="num ink">${money(feedLeft(f.id))}</b></span>` : ''}</div>
-      <div class="actions top0"><button class="btn btn-sm btn-primary" data-act="pick" data-id="${f.id}">${ic('plus')}${esc(t('newEntry'))}</button>
-        <button class="btn btn-sm" data-act="addRec" data-kind="txn" data-farmer="${f.id}">${ic('hand-coins')}${esc(t('addTxn'))}</button>
-        <button class="btn btn-sm" data-act="addRec" data-kind="product" data-farmer="${f.id}">${ic('package')}${esc(t('s_feed'))}</button>
-        ${tel ? `<a class="btn btn-sm" href="tel:${esc(tel)}">${ic('phone')}${esc(t('call'))}</a>` : ''}
-        <button class="btn btn-sm" data-act="waStatement" data-id="${f.id}">${ic('send')}WhatsApp</button>
-        <button class="btn btn-sm" data-act="editFarmer" data-id="${f.id}">${ic('pencil')}${esc(t('edit'))}</button></div></div>
+    ${profHead(f)}
+    <div class="sumboxes"><div class="sumbox main${bal < 0 ? ' neg' : ''}"><b class="num">${rs0(Math.abs(bal))}</b><span>${esc(t(bal < 0 ? 'farmerOwes' : 'payable'))}</span></div>
+      <div class="sumbox"><b class="num">${rs0(adv)}</b><span>${esc(t('advLeft'))}</span></div>
+      ${feed > 0 ? `<div class="sumbox"><b class="num">${rs0(feed)}</b><span>${esc(t('feedLeft'))}</span></div>` : ''}</div>
+    <p class="qtitle">${esc(t('quickActions'))}</p>
+    <div class="qa2grid">${qaBtn('plus', t('newEntry'), ` data-act="pick" data-id="${f.id}"`)}${qaBtn('hand-coins', t('s_advance'), ` data-act="addRec" data-kind="txn" data-farmer="${f.id}"`)}${qaBtn('leaf', t('s_feed'), ` data-act="addRec" data-kind="product" data-farmer="${f.id}"`)}
+      ${qaBtn('whatsapp', 'WhatsApp', ` data-act="waStatement" data-id="${f.id}"`)}${tel ? `<a class="qa2" href="tel:${esc(tel)}">${ic('phone')}<span>${esc(t('call'))}</span></a>` : ''}${qaBtn('pencil', t('edit'), ` data-act="editFarmer" data-id="${f.id}"`)}</div>
     <div class="chips">${Object.keys(periods).map(k => chipBtn('fp', k, t(k), ui.fp === k)).join('')}</div>
     <div class="card metrics three">${metric(t('litres'), qtyf(litres) + ' L')}${metric(t('milkAmt'), money(amt))}${metric(t('daysPoured'), new Set(ms.map(m => m.date)).size)}</div>
     <div class="card metrics three">${metric(t('avgFat'), wavg('fat'))}${metric(t('avgSnf'), wavg('snf'))}${metric(t('avgRate'), litres ? money(amt / litres) : '–')}</div>
@@ -900,22 +920,37 @@ VIEWS.bills = () => {
   if (!ui.billFrom) [ui.billFrom, ui.billTo] = cyclePeriod();
   const bills = billsFor(ui.billFrom, ui.billTo);
   const presets = billPresets();
+  const owed = b => r2(b.net + b.paid);   // what the bill came to before this period's payments
+  const due = bills.filter(b => b.net > 0), shown = bills.filter(b => ui.bFilter === 'all' || (ui.bFilter === 'due' ? b.net > 0 : b.net <= 0));
+  const card = b => {
+    const tot = owed(b), pct = tot > 0 ? Math.min(100, Math.round(b.paid / tot * 100)) : 100;
+    const badge = b.net < 0 ? `<span class="badge neg">${esc(t('farmerOwes'))}</span>` : b.net === 0 ? `<span class="badge">${esc(t('fullyPaid'))}</span>`
+      : b.paid > 0 ? `<span class="badge warn">${esc(t('partPaid'))}</span>` : `<span class="badge line warn">${esc(t('due'))}</span>`;
+    return `<li class="bcard"><div class="bc-top" data-act="viewBill" data-id="${b.f.id}"><div style="min-width:0"><b>${esc(b.f.name)}</b>
+        <small><span class="num">#${esc(b.f.code)}</span>${esc([b.f.village, t(b.f.type || 'cow')].filter(Boolean).map(x => ' · ' + x).join(''))} · <span class="num">${qtyf(b.litres)} L</span></small></div>${badge}</div>
+      <div class="bc-cols"><div><span>${esc(t('totalBill'))}</span><b class="num">${rs0(tot)}</b></div><div><span>${esc(t('paid'))}</span><b class="num pos">${rs0(b.paid)}</b></div>
+        <div><span>${esc(t(b.net < 0 ? 'farmerOwes' : 'due'))}</span><b class="num${b.net !== 0 ? ' neg' : ''}">${rs0(Math.abs(b.net))}</b></div></div>
+      <div class="bc-bar"><i style="width:${pct}%"></i></div>
+      <div class="bc-pct"><span class="num">${pct}% ${esc(t('pctPaid'))}</span>${b.net > 0 ? `<span class="num">${100 - pct}% ${esc(t('pctLeft'))}</span>` : `<span class="badge">${ic('circle-check')}${esc(t('fullyPaid'))}</span>`}</div>
+      ${cutRow('adv', b)}${cutRow('feed', b)}
+      <div class="bc-acts${b.net > 0 ? '' : ' one'}">${b.net > 0 ? `<button class="btn btn-primary" data-act="payBill" data-id="${b.f.id}">${esc(t('payRemaining'))}</button>` : ''}<button class="btn" data-act="viewBill" data-id="${b.f.id}">${esc(t('viewBill'))}</button></div></li>`;
+  };
   return `<div class="narrow">
   <div class="chips">${Object.entries(presets).map(([k, [a, b]]) => chipBtn('billPreset', k, t(k), a === ui.billFrom && b === ui.billTo)).join('')}</div>
   <div class="card">
     <div class="row2 last0"><label>${esc(t('from'))}<input type="date" id="bFrom" value="${ui.billFrom}"></label>
       <label>${esc(t('to'))}<input type="date" id="bTo" value="${ui.billTo}"></label></div>
   </div>
-  <div class="card metrics three">${metric(t('litres'), qtyf(sum(bills, 'litres')) + ' L')}${metric(t('milkAmt'), moneyShort(sum(bills, 'milkAmt')))}${metric(t('netPayable'), moneyShort(bills.reduce((s, b) => s + Math.max(0, b.net), 0)))}</div>
-  <div class="card metrics three">${metric(t('advOutTotal'), moneyShort(sum(bills, 'advLeft')))}${metric(t('feedOutTotal'), moneyShort(sum(bills, 'feedLeft')))}${metric(t('cutTotal'), moneyShort(sum(bills, 'cut') + sum(bills, 'fcut')))}</div>
-  ${bills.length ? `<div class="toolbar"><span class="grow muted small">${bills.length} ${esc(t('farmers'))}</span><button class="btn btn-sm btn-primary" data-act="payAll">${ic('banknote')}${esc(t('payAll'))}</button><button class="btn btn-sm" data-act="waAll">${ic('send')}${esc(t('sendAll'))}</button><button class="btn btn-sm" data-act="bankCsv">${ic('bank')}${esc(t('bankFile'))}</button><button class="btn btn-sm" data-act="payRegister">${ic('list-checks')}${esc(t('payRegister'))}</button><button class="btn btn-sm" data-act="printAll">${ic('printer')}${esc(t('printAll'))}</button></div>` : ''}
-  <div class="card flush">${bills.length ? `<ul class="list">${bills.map(b => `
-    <li class="billrow"><div class="brow" data-act="viewBill" data-id="${b.f.id}">${avatar(b.f)}
-      <div class="grow"><b>${esc(b.f.name)}</b><small class="num">#${esc(b.f.code)} · ${qtyf(b.litres)} L · ${money(b.milkAmt)}</small></div>
-      <div class="amt"><span class="num${b.net < 0 ? ' neg' : ''}">${money(Math.abs(b.net))}</span><span class="pill ${b.net > 0 ? 'due' : b.net < 0 ? 'neg' : 'ok'}">${esc(t(b.net > 0 ? 'due' : b.net < 0 ? 'farmerOwes' : 'paid'))}</span></div>
-      ${b.net > 0 ? `<button class="btn btn-sm btn-primary" data-act="payBill" data-id="${b.f.id}">${esc(t('pay'))}</button>` : ic('chevron-right', 'chev')}</div>
-      ${cutRow('adv', b)}${cutRow('feed', b)}</li>`).join('')}</ul>`
-    : empty('receipt-text', t('noBills'))}</div></div>`;
+  <div class="sec-h"><span>${esc(t('payStatus'))}</span></div>
+  <div class="bstat"><div><span>${esc(t('totalPayableShort'))}</span><b class="num">${rs0(bills.reduce((s, b) => s + Math.max(0, owed(b)), 0))}</b></div>
+    <div><span>${esc(t('totalPaid'))}</span><b class="num pos">${rs0(sum(bills, 'paid'))}</b></div>
+    <div><span>${esc(t('remainingDue'))}</span><b class="num neg">${rs0(sum(due, 'net'))}</b></div>
+    <div><span>${esc(t('farmersPending'))}</span><b class="num">${due.length} / ${bills.length}</b></div></div>
+  <div class="card metrics three">${metric(t('litres'), qtyf(sum(bills, 'litres')) + ' L')}${metric(t('milkAmt'), moneyShort(sum(bills, 'milkAmt')))}${metric(t('cutTotal'), moneyShort(sum(bills, 'cut') + sum(bills, 'fcut')))}</div>
+  <div class="card metrics">${metric(t('advOutTotal'), moneyShort(sum(bills, 'advLeft')))}${metric(t('feedOutTotal'), moneyShort(sum(bills, 'feedLeft')))}</div>
+  ${bills.length ? `<div class="bacts"><button class="btn btn-sm btn-primary" data-act="payAll">${ic('banknote')}${esc(t('payAll'))}</button><button class="btn btn-sm" data-act="waAll">${ic('whatsapp')}${esc(t('sendAll'))}</button><button class="btn btn-sm" data-act="bankCsv">${ic('bank')}${esc(t('bankFile'))}</button><button class="btn btn-sm" data-act="payRegister">${ic('list-checks')}${esc(t('payRegister'))}</button><button class="btn btn-sm" data-act="printAll">${ic('printer')}${esc(t('printAll'))}</button></div>
+  <div class="chips solid">${chipBtn('bFilter', 'all', `${t('allFarmers')} ${bills.length}`, ui.bFilter === 'all')}${chipBtn('bFilter', 'due', `${t('duePay')} ${due.length}`, ui.bFilter === 'due')}${chipBtn('bFilter', 'paid', `${t('fullyPaid')} ${bills.length - due.length}`, ui.bFilter === 'paid')}</div>` : ''}
+  <div class="card flush">${shown.length ? `<ul class="list">${shown.map(card).join('')}</ul>` : empty('receipt-text', t(bills.length ? 'noMatch' : 'noBills'))}</div></div>`;
 };
 function billPresets() {
   const cur = cyclePeriod(), d = new Date();
@@ -1243,7 +1278,7 @@ function applyTheme() {
   const th = db.settings.theme || 'auto';
   document.documentElement.dataset.theme = th;
   const dark = th === 'dark' || (th === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
-  $('meta[name=theme-color]').content = dark ? '#0e1411' : '#dcece6';
+  $('meta[name=theme-color]').content = dark ? '#0f1714' : '#f7f3ea';
   return dark;
 }
 function updateEntry(autoRate = true) {
@@ -1381,6 +1416,8 @@ const ACT = {
   goSub: d => { ui.tab = 'more'; ui.sub = d.v; render(); window.scrollTo(0, 0); },
   page: d => { const p = PAGES.find(x => x[0] === d.v); if (!p) return; ui.tab = 'more'; ui.farmer = ''; ui.editMilk = null; if (p[4]) { ui.sub = 'accounts'; ui.acct = p[4]; } else ui.sub = d.v; render(); window.scrollTo(0, 0); },
   fFilter: d => { ui.fFilter = d.v; render(); },
+  bFilter: d => { ui.bFilter = d.v; render(); },
+  homePend: () => $('#pendCard')?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
   billPreset: d => { [ui.billFrom, ui.billTo] = billPresets()[d.v]; render(); },
   day: d => { const n = addDays(ui.date, +d.v); if (n > today()) return; ui.date = n; ui.editMilk = null; render(); },
   toggleTheme: () => { db.settings.theme = applyTheme() ? 'light' : 'dark'; save(); },

@@ -196,11 +196,13 @@
         <p class="note center">${esc(t('noGmailHelp'))}</p>
         <div class="actions fill"><button class="btn btn-primary" data-act="gload">${ic('refresh-cw')}${esc(t('refresh'))}</button><button class="btn" data-act="logout">${ic('log-out')}${esc(t('logout'))}</button></div></div>`;
     else if (!data && ui.busy) html = `<div class="card">${empty('refresh-cw', t('syncing'))}</div>`;
-    else if (!st.token && !ui.linkMode) html = `<div class="start fstart"><div class="start-brand"><span class="logo big">${ic('cow')}</span><h1>${esc(t('roleFarmer'))}</h1><p>${esc(t('farmerSignIn'))}</p></div>
+    else if (!st.token && !ui.linkMode) html = `<div class="start fstart"><div class="start-card"><div class="brandrow"><img src="icons/logo.png" alt=""><span><b>${esc(t('app'))}</b><small>${esc(t('roleFarmer'))}</small></span></div>
+        <img class="hero-pic" src="icons/icon-512.png" alt="">
+        <h1 class="start-title">${esc(t('welcome'))}</h1><p class="start-sub">${esc(t('farmerSignIn'))}</p>
         ${fa ? `<button class="btn btn-lg gbtn" data-act="google">${G_LOGO}${esc(t('withGoogle'))}</button>` : ''}
         ${ui.err ? `<div class="notice">${ic('triangle-alert')}<span>${esc(t(ui.err))}</span></div>` : ''}
         <button class="btn btn-lg" data-act="linkMode">${ic('key')}${esc(t('haveLink'))}</button>
-        <div class="start-links"><a class="linkbtn" href="index.html#choose">${ic('storefront')}${esc(t('imDairy'))}</a></div></div>`;
+        <div class="start-links"><a class="linkbtn" href="index.html#choose">${ic('storefront')}${esc(t('imDairy'))}</a></div></div></div>`;
     else if (!st.token) html = `<div class="card auth"><div class="empty"><span class="bubble">${ic('users')}</span><span>${esc(t('noLink'))}</span></div>
         <form id="linkForm" novalidate><label class="field">${esc(t('pasteLink'))}<input id="link" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="https://…/farmer.html#…"></label>
         ${ui.err ? `<div class="notice">${ic('triangle-alert')}<span>${esc(t(ui.err))}</span></div>` : ''}

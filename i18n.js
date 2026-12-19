@@ -4,7 +4,7 @@ const I18N = {
   en: {
     _name: 'English',
     storageFull: 'Could not save: storage is full. Download a backup now.', errorGeneric: 'Something went wrong. Please try again.', recovered: 'Data was restored from the safety copy made this morning. Please check the entries for today.', today: 'Today',
-    app: 'My Dairy', entry: 'Entry', farmers: 'Farmers', bills: 'Bills', accounts: 'Accounts', more: 'More',
+    app: 'My Dairy', todayOverview: 'Today\'s overview', totalMilk: 'Total milk', vsYesterday: 'vs yesterday', activeToday: 'Poured today', totalPayableShort: 'Total payable', shiftDetails: 'Shift details', quickActions: 'Quick actions', notYet: 'Pending', notToday: 'Not poured today', payStatus: 'Overall payment status', totalPaid: 'Total paid', remainingDue: 'Remaining due', farmersPending: 'Farmers pending', totalBill: 'Total bill', allFarmers: 'All farmers', duePay: 'Due payments', fullyPaid: 'Fully paid', partPaid: 'Partly paid', payRemaining: 'Pay remaining', viewBill: 'View bill', pctPaid: 'paid', pctLeft: 'remaining', welcome: 'Welcome', welcomeBack: 'Welcome back', signInSub: 'Sign in to continue to your dairy account', trustOffline: 'Works offline', trustSafe: 'Safe backup', trustFarmer: 'Farmer first', entry: 'Entry', farmers: 'Farmers', bills: 'Bills', accounts: 'Accounts', more: 'More',
     date: 'Date', morning: 'Morning', evening: 'Evening', code: 'Code', farmer: 'Farmer', selectFarmer: 'Select farmer',
     litres: 'Litres', fat: 'Fat', snf: 'SNF', rate: 'Rate', amount: 'Amount',
     save: 'Save', update: 'Update', cancel: 'Cancel', delete: 'Delete', edit: 'Edit', close: 'Close', print: 'Print',
@@ -65,7 +65,7 @@ const I18N = {
   hi: {
     _name: 'हिन्दी',
     storageFull: 'सेव नहीं हो सका: स्टोरेज भर गया है। अभी बैकअप डाउनलोड करें।', errorGeneric: 'कुछ गड़बड़ हुई। कृपया फिर कोशिश करें।', recovered: 'डेटा आज सुबह की सुरक्षा कॉपी से वापस लाया गया। कृपया आज की एंट्री जांच लें।', today: 'आज',
-    app: 'My Dairy', entry: 'एंट्री', farmers: 'किसान', bills: 'बिल', accounts: 'खाता', more: 'अन्य',
+    app: 'My Dairy', todayOverview: 'आज का सारांश', totalMilk: 'कुल दूध', vsYesterday: 'कल की तुलना में', activeToday: 'आज दूध दिया', totalPayableShort: 'कुल देना', shiftDetails: 'पाली का विवरण', quickActions: 'जल्दी के काम', notYet: 'बाकी', notToday: 'आज दूध नहीं आया', payStatus: 'कुल भुगतान स्थिति', totalPaid: 'कुल दिया', remainingDue: 'बाकी देना', farmersPending: 'बाकी किसान', totalBill: 'कुल बिल', allFarmers: 'सभी किसान', duePay: 'बाकी भुगतान', fullyPaid: 'पूरा भुगतान', partPaid: 'आंशिक भुगतान', payRemaining: 'बाकी भुगतान करें', viewBill: 'बिल देखें', pctPaid: 'दिया', pctLeft: 'बाकी', welcome: 'स्वागत है', welcomeBack: 'फिर से स्वागत है', signInSub: 'अपने डेयरी खाते में जाने के लिए साइन इन करें', trustOffline: 'बिना इंटरनेट चलता है', trustSafe: 'सुरक्षित बैकअप', trustFarmer: 'किसान पहले', entry: 'एंट्री', farmers: 'किसान', bills: 'बिल', accounts: 'खाता', more: 'अन्य',
     date: 'तारीख', morning: 'सुबह', evening: 'शाम', code: 'कोड', farmer: 'किसान', selectFarmer: 'किसान चुनें',
     litres: 'लीटर', fat: 'फैट', snf: 'SNF', rate: 'दर', amount: 'रकम',
     save: 'सेव करें', update: 'अपडेट करें', cancel: 'रद्द करें', delete: 'हटाएं', edit: 'बदलें', close: 'बंद करें', print: 'प्रिंट',
@@ -126,7 +126,7 @@ const I18N = {
   mr: {
     _name: 'मराठी',
     storageFull: 'सेव्ह झाले नाही: स्टोरेज भरले आहे. आत्ताच बॅकअप डाउनलोड करा.', errorGeneric: 'काहीतरी चुकले. कृपया पुन्हा प्रयत्न करा.', recovered: 'डेटा आज सकाळच्या सुरक्षा प्रतीतून परत आणला. कृपया आजच्या नोंदी तपासा.', today: 'आज',
-    app: 'My Dairy', entry: 'नोंद', farmers: 'शेतकरी', bills: 'बिल', accounts: 'खाते', more: 'इतर',
+    app: 'My Dairy', todayOverview: 'आजचा आढावा', totalMilk: 'एकूण दूध', vsYesterday: 'कालच्या तुलनेत', activeToday: 'आज दूध दिले', totalPayableShort: 'एकूण देणे', shiftDetails: 'पाळीचा तपशील', quickActions: 'झटपट कामे', notYet: 'बाकी', notToday: 'आज दूध आले नाही', payStatus: 'एकूण पेमेंट स्थिती', totalPaid: 'एकूण दिले', remainingDue: 'बाकी देणे', farmersPending: 'बाकी शेतकरी', totalBill: 'एकूण बिल', allFarmers: 'सर्व शेतकरी', duePay: 'बाकी पेमेंट', fullyPaid: 'पूर्ण दिले', partPaid: 'अर्धवट दिले', payRemaining: 'बाकी रक्कम द्या', viewBill: 'बिल पहा', pctPaid: 'दिले', pctLeft: 'बाकी', welcome: 'स्वागत आहे', welcomeBack: 'पुन्हा स्वागत आहे', signInSub: 'तुमच्या डेअरी खात्यात जाण्यासाठी साइन इन करा', trustOffline: 'इंटरनेटशिवाय चालते', trustSafe: 'सुरक्षित बॅकअप', trustFarmer: 'शेतकरी प्रथम', entry: 'नोंद', farmers: 'शेतकरी', bills: 'बिल', accounts: 'खाते', more: 'इतर',
     date: 'तारीख', morning: 'सकाळ', evening: 'संध्याकाळ', code: 'कोड', farmer: 'शेतकरी', selectFarmer: 'शेतकरी निवडा',
     litres: 'लिटर', fat: 'फॅट', snf: 'SNF', rate: 'दर', amount: 'रक्कम',
     save: 'सेव्ह करा', update: 'अपडेट करा', cancel: 'रद्द करा', delete: 'काढून टाका', edit: 'बदला', close: 'बंद करा', print: 'प्रिंट',
@@ -187,7 +187,7 @@ const I18N = {
   gu: {
     _name: 'ગુજરાતી',
     storageFull: 'સેવ ન થયું: સ્ટોરેજ ભરાઈ ગયું છે. હમણાં બેકઅપ ડાઉનલોડ કરો.', errorGeneric: 'કંઈક ખોટું થયું. ફરી પ્રયત્ન કરો.', recovered: 'ડેટા આજ સવારની સુરક્ષા નકલમાંથી પાછો લાવ્યો. આજની એન્ટ્રીઓ તપાસી લો.', today: 'આજે',
-    app: 'My Dairy', entry: 'એન્ટ્રી', farmers: 'ખેડૂતો', bills: 'બિલ', accounts: 'ખાતું', more: 'વધુ',
+    app: 'My Dairy', todayOverview: 'આજનો સારાંશ', totalMilk: 'કુલ દૂધ', vsYesterday: 'ગઈકાલની સરખામણીમાં', activeToday: 'આજે દૂધ આપ્યું', totalPayableShort: 'કુલ આપવાના', shiftDetails: 'પાળીની વિગત', quickActions: 'ઝડપી કામ', notYet: 'બાકી', notToday: 'આજે દૂધ આવ્યું નથી', payStatus: 'કુલ ચુકવણી સ્થિતિ', totalPaid: 'કુલ ચૂકવ્યા', remainingDue: 'બાકી આપવાના', farmersPending: 'બાકી ખેડૂતો', totalBill: 'કુલ બિલ', allFarmers: 'બધા ખેડૂતો', duePay: 'બાકી ચુકવણી', fullyPaid: 'પૂરું ચૂકવ્યું', partPaid: 'થોડું ચૂકવ્યું', payRemaining: 'બાકી ચૂકવો', viewBill: 'બિલ જુઓ', pctPaid: 'ચૂકવ્યા', pctLeft: 'બાકી', welcome: 'સ્વાગત છે', welcomeBack: 'ફરી સ્વાગત છે', signInSub: 'તમારા ડેરી ખાતામાં જવા માટે સાઇન ઇન કરો', trustOffline: 'ઇન્ટરનેટ વગર ચાલે', trustSafe: 'સુરક્ષિત બેકઅપ', trustFarmer: 'ખેડૂત પહેલા', entry: 'એન્ટ્રી', farmers: 'ખેડૂતો', bills: 'બિલ', accounts: 'ખાતું', more: 'વધુ',
     date: 'તારીખ', morning: 'સવાર', evening: 'સાંજ', code: 'કોડ', farmer: 'ખેડૂત', selectFarmer: 'ખેડૂત પસંદ કરો',
     litres: 'લિટર', fat: 'ફેટ', snf: 'SNF', rate: 'ભાવ', amount: 'રકમ',
     save: 'સેવ કરો', update: 'અપડેટ કરો', cancel: 'રદ કરો', delete: 'કાઢી નાખો', edit: 'ફેરફાર', close: 'બંધ કરો', print: 'પ્રિન્ટ',
