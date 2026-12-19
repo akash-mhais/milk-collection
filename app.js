@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '9.7.0';
+const APP_VERSION = '9.7.1';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -574,7 +574,8 @@ function buzz(kind = 'tap') {
 }
 function notify(msg, kind = 'ok', btnLabel, act) {
   buzz(kind === 'error' ? 'error' : 'ok');
-  const el = $('#toast');
+  const el = $('#toast'), host = [$('#ask'), $('#dlg')].find(d => d?.open) || document.body;
+  if (el.parentElement !== host) host.appendChild(el);
   el.className = kind === 'error' ? 'error' : '';
   el.innerHTML = ic(kind === 'error' ? 'circle-alert' : 'circle-check') + `<span>${esc(msg)}</span>` +
     (btnLabel ? `<button class="btn" data-act="${act}">${ic('send')}${esc(btnLabel)}</button>` : '');
@@ -818,10 +819,10 @@ VIEWS.farmers = () => {
   const act = db.farmers.filter(f => f.status !== 'inactive').length;
   return `<div class="narrow">
     <div class="fhead"><span class="badge">${ic('leaf')}<span class="num">${act}</span> ${esc(t('st_active'))}</span>${isStaff() ? '' : `<small>${esc(t('totalPayableShort'))}<b class="num">${rs0(total)}</b></small>`}</div>
-    <div class="toolbar"><div class="search">${ic('search')}<input id="fSearch" type="search" placeholder="${esc(t('search'))}" value="${esc(ui.search)}" aria-label="${esc(t('search'))}"></div></div>
+    <div class="toolbar"><div class="search">${ic('search')}<input id="fSearch" type="search" placeholder="${esc(t('search'))}" value="${esc(ui.search)}" aria-label="${esc(t('search'))}"></div>
+      <button class="btn btn-primary addf" data-act="addFarmer" aria-label="${esc(t('addFarmer'))}" title="${esc(t('addFarmer'))}">${ic('user-plus')}<span>${esc(t('addFarmer'))}</span></button></div>
     <div class="chips solid">${chipBtn('fFilter', 'all', `${t('all')} ${db.farmers.length}`, ui.fFilter === 'all')}${chipBtn('fFilter', 'pay', `${t('payable')} ${bals.filter(b => b > 0).length}`, ui.fFilter === 'pay')}${chipBtn('fFilter', 'owes', `${t('farmerOwes')} ${bals.filter(b => b < 0).length}`, ui.fFilter === 'owes')}</div>
-    <div class="card flush" id="fList">${farmerListHtml()}</div>
-    <button class="fab" data-act="addFarmer">${ic('user-plus')}<span>${esc(t('addFarmer'))}</span></button></div>`;
+    <div class="card flush" id="fList">${farmerListHtml()}</div></div>`;
 };
 function farmerListHtml() {
   const list = filterFarmers(ui.search.trim().toLowerCase()).map(f => [f, balance(f.id)])

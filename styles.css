@@ -1068,6 +1068,18 @@ input.switch:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .chips{margin-bottom:12px}
 }
 
+/* add farmer button beside search */
+.toolbar .addf{flex:none;min-height:52px;border-radius:16px;padding:0 16px;gap:8px}
+.toolbar .addf .ic{width:22px;height:22px}
+@media (max-width:599px){.toolbar .addf{width:52px;padding:0}.toolbar .addf span{display:none}}
+dialog #toast{position:fixed}
+
+/* labels never cut short */
+.qa2 span{max-width:100%;white-space:normal;overflow-wrap:anywhere;line-height:1.2}
+@media (min-width:960px){#nav .side span{white-space:normal;line-height:1.25;text-align:left}}
+
+.phead small{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.35}
+
 /* ---------- phones: everything fits the screen ---------- */
 .start .btn,.start-card .btn{max-width:100%;white-space:normal;height:auto;min-height:52px;padding-top:10px;padding-bottom:10px;line-height:1.25;text-align:center}
 .start-card{min-width:0;max-width:100%}
@@ -1078,7 +1090,7 @@ input.switch:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 img,svg,video,canvas{max-width:100%}
 .card,.shift,.bstat>div,.ov,.sbox,.qa2,.tile,.sumbox,.mt{min-width:0}
 @media (max-width:959px){
-  #top h1{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.15}
+  #top h1{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.28;padding-bottom:1px}
   .entry{padding:12px}
   .entry .datenav{margin-bottom:8px}
   .entry .datenav input,.entry .datenav .btn{min-height:42px;height:42px}
@@ -1113,7 +1125,7 @@ img,svg,video,canvas{max-width:100%}
   .metrics.three b{font-size:14.5px}
   .metrics.three>div{padding:10px 8px}
   .metrics .lbl{font-size:11.5px}
-  #top h1{font-size:18px;line-height:1.15;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+  #top h1{font-size:18px;line-height:1.28;padding-bottom:1px;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
   #sub{font-size:11.5px}
   .ptitle{font-size:23px}
   .ov b{font-size:22px}
