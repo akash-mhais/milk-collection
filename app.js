@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '9.0.0';
+const APP_VERSION = '9.1.0';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -783,12 +783,17 @@ VIEWS.entry = () => {
       ${ratesConfigured() ? '' : `<p class="hint">${ic('info')}<span>${esc(t('setRateHint'))}</span></p>`}
     </div>
   </div><div>
-    <div class="card"><div class="card-h"><h2>${esc(t('pending'))}</h2><span class="num">${pend.length}</span></div>${pendingHtml(pend, 12)}</div>
+    <section class="shift eshift"><h2>${ic(ui.session === 'M' ? 'sun' : 'moon')}${esc(sessName(ui.session))} · ${esc(fday(ui.date))}</h2><small>${esc(t('shiftDetails'))}</small>
+      <div class="sboxes"><div class="sbox">${ic('milk')}<div><span>${esc(t('totalMilk'))}</span><b class="num">${qtyf(sum(list, 'qty'))} L</b></div></div>
+        <div class="sbox">${ic('users')}<div><span>${esc(t('farmers'))}</span><b class="num">${new Set(list.map(m => m.farmer)).size}</b></div></div></div>
+      ${isStaff() ? '' : `<div class="srow"><span>${ic('indian-rupee')}${esc(t('amount'))}</span><span class="num">${money(sum(list, 'amount'))}</span></div>`}
+      ${pend.length ? `<button class="pendbar" data-act="homePend">${ic('clock')}<span><b>${esc(t('pending'))}</b><small>${pend.length} ${esc(t('farmers'))}</small></span></button>` : `<p class="done">${ic('circle-check')}<span>${esc(t('allDone'))}</span></p>`}
+      ${list.length ? `<div class="actions"><button class="btn btn-sm" data-act="shiftPrint">${ic('printer')}${esc(t('shiftReport'))}</button><button class="btn btn-sm" data-act="shiftShare">${ic('whatsapp')}WhatsApp</button><button class="btn btn-sm" data-act="btPrint">${ic('bluetooth')}${esc(t('printSlip'))}</button>${btNative() ? `<button class="btn btn-sm" data-act="btShift">${ic('bluetooth')}${esc(t('shiftReport'))}</button>` : ''}</div>` : ''}
+    </section>
+    ${pend.length ? `<div class="card" id="pendCard"><div class="card-h"><h2>${esc(t('pending'))}</h2><span class="num">${pend.length}</span></div>${pendingHtml(pend, 12)}</div>` : ''}
     <div class="card flush">
-      <div class="card-h"><h2>${esc(sessName(ui.session))} · ${esc(fday(ui.date))}</h2>
-        <span class="num">${list.length} · ${qtyf(sum(list, 'qty'))} L · ${money(sum(list, 'amount'))}</span></div>
-      ${list.length ? `<div class="actions pad"><button class="btn btn-sm" data-act="shiftPrint">${ic('printer')}${esc(t('shiftReport'))}</button><button class="btn btn-sm" data-act="shiftShare">${ic('send')}WhatsApp</button><button class="btn btn-sm" data-act="btPrint">${ic('bluetooth')}${esc(t('printSlip'))}</button>${btNative() ? `<button class="btn btn-sm" data-act="btShift">${ic('bluetooth')}${esc(t('shiftReport'))}</button>` : ''}</div>
-      <ul class="list">${[...list].reverse().map(m => milkRow(m)).join('')}</ul>` : empty('milk', t('noEntries'))}
+      <div class="card-h"><h2>${esc(t('recent'))}</h2><span class="num">${list.length}</span></div>
+      ${list.length ? `<ul class="list">${[...list].reverse().map(m => milkRow(m)).join('')}</ul>` : empty('milk', t('noEntries'))}
     </div>
   </div></div>`;
 };

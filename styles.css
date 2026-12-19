@@ -830,6 +830,23 @@ body.starting{background:var(--bg)}
 .entry .total strong{font:800 27px/1.2 var(--fh);color:var(--accent-hi)}
 .entry .last{border-radius:14px;background:var(--accent-tint);color:var(--ink2)}
 .entry #eSave{min-height:58px;font-size:17px}
+.entry{background:var(--surface);border:1px solid var(--line)}
+.entry .datenav{gap:8px}
+.entry .datenav input{min-height:46px;text-align:center;color:var(--accent-hi)}
+.entry .datenav .btn{width:46px;height:46px;color:var(--accent-hi)}
+.entry .seg{padding:5px;margin-bottom:12px}
+.entry .seg button{min-height:44px;font-size:15px}
+.entry .pick label,.entry .pick .lab,.entry .row3 label,.entry .payrow label{color:var(--ink2);font-weight:600}
+.entry .pickbtn .ic{color:var(--accent)}
+.entry .pickbtn .ph{color:var(--muted);font-weight:500}
+.entry .last{padding:8px 12px;border:1px solid var(--line);font-weight:600}
+.entry .hint{padding:10px 12px;border-radius:14px;background:var(--accent-tint)}
+.entry .hint .ic{color:var(--accent)}
+.eshift h2{font-size:19px}
+.eshift .actions{flex-wrap:wrap}
+.eshift .actions .btn{flex:1 1 auto;background:var(--surface)}
+.shift .done{margin:12px 0 0;padding:10px 12px;border-radius:14px;background:var(--surface);color:var(--pos);font-weight:600}
+.list li.sel{box-shadow:0 0 0 2px var(--accent)}
 .keypad{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:4px}
 .keypad button{display:grid;place-items:center;min-height:50px;border:1px solid var(--line);border-radius:16px;background:var(--bg);color:var(--ink);font:700 21px var(--fh);touch-action:manipulation;user-select:none;-webkit-user-select:none;transition:background .1s}
 .keypad button:active{background:var(--accent-soft)}
