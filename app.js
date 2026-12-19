@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '9.4.0';
+const APP_VERSION = '9.5.0';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -836,6 +836,8 @@ function farmerPeriods(f) {
 }
 const profHead = f => `<div class="phead">${avatar(f)}<div class="grow" style="min-width:0"><h2>${esc(f.name)}</h2>
   <small><span class="act">${esc(t('st_' + (f.status || 'active')))}</span> · <span class="num">#${esc(f.code)}</span>${esc([f.village, t(f.type || 'cow')].filter(Boolean).map(x => ' · ' + x).join(''))}</small></div></div>`;
+const ovTile = (icon, label, value, note = '') => `<div class="ov">${ic(icon)}<span class="l">${esc(label)}</span><b class="num${String(value).length > 9 ? ' sm' : ''}">${value}</b>${note ? `<small>${esc(note)}</small>` : ''}</div>`;
+const secH = (title, extra = '') => `<div class="sec-h"><h3>${esc(title)}</h3>${extra}</div>`;
 const qaBtn = (icon, label, go) => `<button class="qa2"${go}>${ic(icon)}<span>${esc(label)}</span></button>`;
 function staffProfile(f) {
   const periods = farmerPeriods(f), [from, to] = periods[ui.fp] || periods.thisCycle;
@@ -844,7 +846,8 @@ function staffProfile(f) {
     ${profHead(f)}
     <div class="qa2grid">${qaBtn('plus', t('newEntry'), ` data-act="pick" data-id="${f.id}"`)}</div>
     <div class="chips">${Object.keys(periods).map(k => chipBtn('fp', k, t(k), ui.fp === k)).join('')}</div>
-    <div class="card metrics">${metric(t('litres'), qtyf(sum(ms, 'qty')) + ' L')}${metric(t('daysPoured'), new Set(ms.map(m => m.date)).size)}</div>
+    <div class="ovgrid">${ovTile('droplet', t('totalMilk'), qtyf(sum(ms, 'qty')) + ' L')}${ovTile('calendar-dots', t('daysPoured'), new Set(ms.map(m => m.date)).size)}</div>
+    ${secH(t('milkEntries'), `<span class="badge">${ms.length}</span>`)}
     <div class="card flush">${ms.length ? `<ul class="list">${ms.slice(0, 200).map(m => `<li><span class="code">${ic(m.session === 'M' ? 'sun' : 'moon')}</span>
       <div class="grow"><b>${esc(fday(m.date))} · ${esc(sessName(m.session))}</b><small class="num">${esc(t('fat'))} ${esc(m.fat || '–')} · ${esc(t('snf'))} ${esc(m.snf || '–')}</small></div>
       <div class="amt num">${qtyf(m.qty)} L</div></li>`).join('')}</ul>` : empty('milk', t('noEntries'))}</div></div>`;
@@ -856,18 +859,18 @@ function farmerProfile(f) {
   const ms = db.milk.filter(inP).sort(byDate).reverse(), ts = db.txns.filter(inP).sort(byDate).reverse();
   const bal = balance(f.id), litres = sum(ms, 'qty'), amt = sum(ms, 'amount');
   const wavg = k => { const r = ms.filter(m => num(m[k]) > 0), w = sum(r, 'qty'); return w ? (r.reduce((a, m) => a + num(m[k]) * num(m.qty), 0) / w).toFixed(k === 'rate' ? 2 : 1) : '–'; };
-  const tabs = [['milk', 'milkEntries'], ['account', 'accountTab'], ['bills', 'bills'], ['details', 'detailsLogin']];
+  const tabs = [['milk', 'milkTab', 'droplet'], ['account', 'accountTab', 'hand-coins'], ['bills', 'bills', 'receipt-text'], ['details', 'detailsTab', 'user-circle']];
   let body = '';
   if (ui.fTab === 'milk') {
-    body = `<div class="card flush"><div class="card-h"><h2>${esc(t('milkEntries'))}</h2><span class="num">${ms.length}</span></div>
-      ${ms.length ? `<div class="actions pad"><button class="btn btn-sm" data-act="printFarmer">${ic('printer')}${esc(t('printStatement'))}</button><button class="btn btn-sm" data-act="printYear">${ic('calendar')}${esc(t('yearStatement'))}</button></div>
-      <ul class="list">${ms.slice(0, 300).map(m => `<li class="tap" data-act="openMilk" data-id="${m.id}"><span class="code">${ic(m.session === 'M' ? 'sun' : 'moon')}</span>
+    body = `${secH(t('milkEntries'), `<span class="badge">${ms.length}</span>`)}
+      ${ms.length ? `<div class="bacts"><button class="btn btn-sm" data-act="printFarmer">${ic('printer')}${esc(t('printStatement'))}</button><button class="btn btn-sm" data-act="printYear">${ic('calendar')}${esc(t('yearStatement'))}</button><button class="btn btn-sm" data-act="waStatement" data-id="${f.id}">${ic('whatsapp')}WhatsApp</button></div>` : ''}
+      <div class="card flush">${ms.length ? `<ul class="list">${ms.slice(0, 300).map(m => `<li class="tap" data-act="openMilk" data-id="${m.id}"><span class="code">${ic(m.session === 'M' ? 'sun' : 'moon')}</span>
         <div class="grow"><b>${esc(fday(m.date))}</b><small class="num">${esc(t('fat'))} ${esc(m.fat || '–')} · ${esc(t('snf'))} ${esc(m.snf || '–')} · ${money(m.rate)}</small></div>
         <div class="amt"><span class="mpill${m.session === 'E' ? ' e' : ''} num">${qtyf(m.qty)} L · ${esc(sessName(m.session))}</span><small class="num">${money(m.amount)}</small></div></li>`).join('')}</ul>` : empty('milk', t('noEntries'))}</div>`;
   } else if (ui.fTab === 'account') {
     const tot = k => sum(ts.filter(x => k.includes(x.type)), 'amount');
-    body = `<div class="card metrics three">${metric(t('advLeft'), money(advLeft(f.id)))}${metric(t('feedLeft'), money(feedLeft(f.id)))}${metric(t('paid'), money(tot(['payment'])))}</div>
-      <div class="toolbar"><button class="btn" data-act="addRec" data-kind="product" data-farmer="${f.id}">${ic('truck')}${esc(t('addProduct'))}</button>
+    body = `${secH(t('accountTab'))}<div class="sumboxes"><div class="sumbox"><b class="num">${rs0(advLeft(f.id))}</b><span>${esc(t('advLeft'))}</span></div><div class="sumbox"><b class="num">${rs0(feedLeft(f.id))}</b><span>${esc(t('feedLeft'))}</span></div><div class="sumbox"><b class="num">${rs0(tot(['payment']))}</b><span>${esc(t('paid'))}</span></div></div>
+      <div class="toolbar acts"><button class="btn" data-act="addRec" data-kind="product" data-farmer="${f.id}">${ic('truck')}${esc(t('addProduct'))}</button>
         <button class="btn btn-primary" data-act="addRec" data-kind="txn" data-farmer="${f.id}">${ic('plus')}${esc(t('addTxn'))}</button></div>
       <div class="card flush">${ts.length ? `<ul class="list">${ts.map(x => `<li class="tap" data-act="editRec" data-kind="txn" data-id="${x.id}">
         <div class="grow"><b>${esc(t('s_' + x.type))}</b><small>${esc(fday(x.date))}${x.note ? ' · ' + esc(x.note) : ''}</small></div>
@@ -875,12 +878,12 @@ function farmerProfile(f) {
   } else if (ui.fTab === 'bills') {
     const rows = []; let p = cyclePeriod();
     for (let i = 0; i < 12; i++) { const b = billFor(f, p[0], p[1]); if (b.pm.length || b.pt.length) rows.push([p, b]); p = cyclePeriod(toDate(addDays(p[0], -1))); }
-    body = `<div class="card flush">${rows.length ? `<ul class="list">${rows.map(([[a, z], b]) => `<li class="tap" data-act="viewBillP" data-id="${f.id}" data-from="${a}" data-to="${z}"><span class="stat-ic">${ic('receipt-text')}</span>
+    body = `${secH(t('bills'), `<span class="badge">${rows.length}</span>`)}<div class="card flush">${rows.length ? `<ul class="list">${rows.map(([[a, z], b]) => `<li class="tap" data-act="viewBillP" data-id="${f.id}" data-from="${a}" data-to="${z}"><span class="stat-ic">${ic('receipt-text')}</span>
         <div class="grow"><b>${esc(fday(a))} – ${esc(fdate(z))}</b><small class="num">${qtyf(b.litres)} L · ${money(b.milkAmt)}</small></div>
-        <div class="amt"><span class="num${b.net < 0 ? ' neg' : ''}">${money(Math.abs(b.net))}</span><span class="pill ${b.net > 0 ? 'due' : b.net < 0 ? 'neg' : 'ok'}">${esc(t(b.net > 0 ? 'due' : b.net < 0 ? 'farmerOwes' : 'paid'))}</span></div>${ic('chevron-right', 'chev')}</li>`).join('')}</ul>` : empty('receipt-text', t('noBills'))}</div>`;
+        <div class="amt"><span class="num${b.net < 0 ? ' neg' : ''}">${money(Math.abs(b.net))}</span><span class="badge${b.net > 0 ? ' line warn' : b.net < 0 ? ' neg' : ''}">${esc(t(b.net > 0 ? 'due' : b.net < 0 ? 'farmerOwes' : 'paid'))}</span></div>${ic('chevron-right', 'chev')}</li>`).join('')}</ul>` : empty('receipt-text', t('noBills'))}</div>`;
   } else {
     const row = (k, v) => `<dt>${esc(t(k))}</dt><dd>${esc(v || '–')}</dd>`;
-    body = `<div class="card"><dl class="kv wrap">${row('code', f.code)}${row('name', f.name)}${row('phone', f.phone)}${row('village', f.village)}${row('milkType', t(f.type || 'cow'))}
+    body = `<div class="card">${hic('user-circle', t('detailsLogin'))}<dl class="kv wrap">${row('code', f.code)}${row('name', f.name)}${row('phone', f.phone)}${row('village', f.village)}${row('milkType', t(f.type || 'cow'))}
       ${row('status', t('st_' + (f.status || 'active')))}${row('joined', f.joined ? fdate(f.joined) : '')}${row('farmerGmail', f.gmail)}${row('upiId', f.upi)}${row('bankName', f.bankName)}${row('bankAcc', f.bankAcc)}${row('ifsc', f.ifsc)}${row('note', f.note)}</dl>
       <div class="actions"><button class="btn btn-primary" data-act="editFarmer" data-id="${f.id}">${ic('pencil')}${esc(t('edit'))}</button></div></div>${portalCard(f)}`;
   }
@@ -894,10 +897,10 @@ function farmerProfile(f) {
     <div class="qa2grid">${qaBtn('plus', t('newEntry'), ` data-act="pick" data-id="${f.id}"`)}${qaBtn('hand-coins', t('s_advance'), ` data-act="addRec" data-kind="txn" data-farmer="${f.id}"`)}${qaBtn('leaf', t('s_feed'), ` data-act="addRec" data-kind="product" data-farmer="${f.id}"`)}
       ${qaBtn('whatsapp', 'WhatsApp', ` data-act="waStatement" data-id="${f.id}"`)}${tel ? `<a class="qa2" href="tel:${esc(tel)}">${ic('phone')}<span>${esc(t('call'))}</span></a>` : ''}${qaBtn('pencil', t('edit'), ` data-act="editFarmer" data-id="${f.id}"`)}</div>
     <div class="chips">${Object.keys(periods).map(k => chipBtn('fp', k, t(k), ui.fp === k)).join('')}</div>
-    <div class="card metrics three">${metric(t('litres'), qtyf(litres) + ' L')}${metric(t('milkAmt'), money(amt))}${metric(t('daysPoured'), new Set(ms.map(m => m.date)).size)}</div>
-    <div class="card metrics three">${metric(t('avgFat'), wavg('fat'))}${metric(t('avgSnf'), wavg('snf'))}${metric(t('avgRate'), litres ? money(amt / litres) : '–')}</div>
+    <div class="ovgrid">${ovTile('droplet', t('totalMilk'), qtyf(litres) + ' L')}${ovTile('indian-rupee', t('milkAmt'), rs0(amt), litres ? `${t('avgRate')} ${money(amt / litres)}` : '')}
+      ${ovTile('calendar-dots', t('daysPoured'), new Set(ms.map(m => m.date)).size)}${ovTile('flask', t('avgFat'), wavg('fat'), `${t('avgSnf')} ${wavg('snf')}`)}</div>
     <div class="card"><div class="card-h"><h2>${esc(t('last14'))}</h2></div>${chart(addDays(today(), -13), today(), f.id)}</div>
-    <div class="seg" role="group">${tabs.map(([k, l]) => `<button data-act="fTab" data-v="${k}" class="${ui.fTab === k ? 'on' : ''}">${esc(t(l))}</button>`).join('')}</div>
+    <div class="ptabs" role="tablist">${tabs.map(([k, l, icn]) => `<button role="tab" aria-selected="${ui.fTab === k}" data-act="fTab" data-v="${k}" class="${ui.fTab === k ? 'on' : ''}">${ic(icn)}<span>${esc(t(l))}</span></button>`).join('')}</div>
     ${body}</div>`;
 }
 
