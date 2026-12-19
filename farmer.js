@@ -152,34 +152,40 @@
     const f = data.farmer, P = periods(), [from, to] = P[ui.fp] || P.thisCycle, bal = num(data.balance);
     const ms = (data.milk || []).filter(x => x.d >= from && x.d <= to).slice().reverse(), ts = (data.txns || []).filter(x => x.d >= from && x.d <= to).slice().reverse();
     const litres = sum(ms, 'q'), amt = sum(ms, 'a');
+    const rs0 = n => (r2(num(n)) < 0 ? '−' : '') + '₹' + Math.round(Math.abs(num(n))).toLocaleString('en-IN');
     let body;
     if (ui.tab === 'milk') body = `<div class="card flush">${ms.length ? `<ul class="list">${ms.map(x => `<li><span class="code">${ic(x.s === 'M' ? 'sun' : 'moon')}</span>
-        <div class="grow"><b>${esc(fday(x.d))} · ${esc(sess(x.s))}</b><small class="num">${esc(t('fat'))} ${esc(x.f || '–')} · ${esc(t('snf'))} ${esc(x.n || '–')} · ${money(x.r)}</small></div>
-        <div class="amt"><span class="num">${qtyf(x.q)} L</span><small class="num">${money(x.a)}</small></div></li>`).join('')}</ul>` : empty('milk', t('noEntries'))}</div>`;
-    else if (ui.tab === 'account') body = `<div class="card flush">${ts.length ? `<ul class="list">${ts.map(x => `<li><span class="code">${ic(x.t === 'feed' || x.t === 'feedcut' ? 'package' : x.t === 'payment' ? 'wallet' : 'hand-coins')}</span><div class="grow"><b>${esc(t('s_' + x.t))}</b><small>${esc(fday(x.d))}${x.n ? ' · ' + esc(x.n) : ''}</small></div>
+        <div class="grow"><b>${esc(fday(x.d))}</b><small class="num">${esc(t('fat'))} ${esc(x.f || '–')} · ${esc(t('snf'))} ${esc(x.n || '–')} · ${money(x.r)}</small></div>
+        <div class="amt"><span class="mpill${x.s === 'E' ? ' e' : ''} num">${qtyf(x.q)} L · ${esc(sess(x.s))}</span><small class="num">${money(x.a)}</small></div></li>`).join('')}</ul>` : empty('milk', t('noEntries'))}</div>`;
+    else if (ui.tab === 'account') body = `<div class="card flush">${ts.length ? `<ul class="list">${ts.map(x => `<li><span class="code">${ic(x.t === 'feed' || x.t === 'feedcut' ? 'leaf' : x.t === 'payment' ? 'wallet' : 'hand-coins')}</span><div class="grow"><b>${esc(t('s_' + x.t))}</b><small>${esc(fday(x.d))}${x.n ? ' · ' + esc(x.n) : ''}</small></div>
         <div class="amt num${x.t === 'bonus' ? ' pos' : x.t === 'advance' || x.t === 'feed' ? '' : ' neg'}">${x.t === 'bonus' ? '+' : x.t === 'advance' || x.t === 'feed' ? '' : '−'}${money(x.a)}</div></li>`).join('')}</ul>` : empty('hand-coins', t('noEntries'))}</div>`;
-    else body = `<div class="card flush">${(data.cycles || []).length ? `<ul class="list">${data.cycles.map((c, i) => `<li class="tap" data-act="bill" data-v="${i}"><span class="stat-ic">${ic('receipt-text')}</span>
-        <div class="grow"><b>${esc(fday(c.from))} – ${esc(fdate(c.to))}</b><small class="num">${qtyf(c.litres)} L · ${money(c.milk)}</small></div>
-        <div class="amt"><span class="num${c.net < 0 ? ' neg' : ''}">${money(Math.abs(c.net))}</span><span class="pill ${c.net > 0 ? 'due' : c.net < 0 ? 'neg' : 'ok'}">${esc(t(c.net > 0 ? 'due' : c.net < 0 ? 'farmerOwes' : 'paid'))}</span></div>${ic('chevron-right', 'chev')}</li>`).join('')}</ul>` : empty('receipt-text', t('noBills'))}</div>`;
+    else body = `<div class="card flush">${(data.cycles || []).length ? `<ul class="list">${data.cycles.map((c, i) => {
+        const tot = r2(num(c.net) + num(c.paid)), pct = tot > 0 ? Math.min(100, Math.round(num(c.paid) / tot * 100)) : 100;
+        const badge = c.net < 0 ? `<span class="badge neg">${esc(t('farmerOwes'))}</span>` : c.net === 0 ? `<span class="badge">${esc(t('fullyPaid'))}</span>`
+          : c.paid > 0 ? `<span class="badge warn">${esc(t('partPaid'))}</span>` : `<span class="badge line warn">${esc(t('due'))}</span>`;
+        return `<li class="bcard"><div class="bc-top" data-act="bill" data-v="${i}"><div style="min-width:0"><b>${esc(fday(c.from))} – ${esc(fdate(c.to))}</b><small class="num">${qtyf(c.litres)} L · ${money(c.milk)}</small></div>${badge}</div>
+          <div class="bc-cols"><div><span>${esc(t('totalBill'))}</span><b class="num">${rs0(tot)}</b></div><div><span>${esc(t('paid'))}</span><b class="num pos">${rs0(c.paid)}</b></div>
+            <div><span>${esc(t(c.net < 0 ? 'farmerOwes' : 'due'))}</span><b class="num${c.net !== 0 ? ' neg' : ''}">${rs0(Math.abs(c.net))}</b></div></div>
+          <div class="bc-bar"><i style="width:${pct}%"></i></div>
+          <div class="bc-pct"><span class="num">${pct}% ${esc(t('pctPaid'))}</span>${c.net > 0 ? `<span class="num">${100 - pct}% ${esc(t('pctLeft'))}</span>` : `<span class="badge">${ic('circle-check')}${esc(t('fullyPaid'))}</span>`}</div>
+          <div class="bc-acts one"><button class="btn" data-act="bill" data-v="${i}">${ic('receipt-text')}${esc(t('viewBill'))}</button></div></li>`; }).join('')}</ul>` : empty('receipt-text', t('noBills'))}</div>`;
     const chip = k => `<button class="chip${ui.fp === k ? ' on' : ''}" data-act="fp" data-v="${k}">${esc(t(k))}</button>`;
-    const tab = (k, l, icon) => `<button data-act="tab" data-v="${k}" class="${ui.tab === k ? 'on' : ''}" aria-pressed="${ui.tab === k}">${ic(icon)}<span>${esc(t(l))}</span></button>`;
-    const mt = (icon, label, value) => `<div class="mt"><span class="stat-ic">${ic(icon)}</span><span class="l">${esc(label)}</span><b class="num">${value}</b></div>`;
-    const sm = (label, value) => `<div class="mt sm"><span class="l">${esc(label)}</span><b class="num">${value}</b></div>`;
-    const m0 = n => { const v = r2(num(n)); return Number.isInteger(v) ? '₹' + v.toLocaleString('en-IN') : money(v); };
+    const seg = `<div class="seg" role="group">${[['milk', 'milkEntries'], ['account', 'accountTab'], ['bills', 'bills']].map(([k, l]) => `<button data-act="tab" data-v="${k}" class="${ui.tab === k ? 'on' : ''}" aria-pressed="${ui.tab === k}">${esc(t(l))}</button>`).join('')}</div>`;
+    const ov = (icon, label, value, note = '') => `<div class="ov">${ic(icon)}<span class="l">${esc(label)}</span><b class="num${String(value).length > 9 ? ' sm' : ''}">${value}</b>${note ? `<small>${esc(note)}</small>` : ''}</div>`;
     const upd = new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(num(data.updated)));
+    const fatA = wavg(ms, 'f'), snfA = wavg(ms, 'n');
     return `${offline ? `<div class="notice">${ic('cloud-off')}<span>${esc(t('syncOffline'))}</span></div>` : ''}
-      <div class="fhi">${avatar(f)}<div class="grow"><b>${esc(f.name)}</b><small><span class="num">#${esc(f.code)}</span>${esc([t(f.type || 'cow'), f.village].filter(Boolean).map(x => ' · ' + x).join(''))}</small></div>
+      <div class="phead">${avatar(f)}<div class="grow" style="min-width:0"><h2>${esc(f.name)}</h2><small><span class="act">${esc(data.dairy || t('app'))}</span> · <span class="num">#${esc(f.code)}</span>${esc([t(f.type || 'cow'), f.village].filter(Boolean).map(x => ' · ' + x).join(''))}</small></div>
         <button class="btn btn-icon" data-act="refresh" aria-label="${esc(t('refresh'))}">${ic('refresh-cw')}</button><button class="btn btn-icon" data-act="logout" aria-label="${esc(t('logout'))}">${ic('log-out')}</button></div>
-      <section class="wallet">
-        <div class="wl"><span class="k">${ic('wallet')}${esc(t(bal < 0 ? 'youOwe' : 'toReceive'))}</span>
-          <small>${esc(t('updatedAt'))}: ${esc(upd)}</small>
-          <b class="n md num${bal < 0 ? ' neg' : ''}">${money(Math.abs(bal))}</b></div>
-        <div class="wacts">${tab('milk', 'milkEntries', 'milk')}${tab('account', 'accountTab', 'hand-coins')}${tab('bills', 'bills', 'receipt-text')}</div>
-      </section>
-      <div class="mts">${mt('hand-coins', t('advLeft'), m0(data.advance))}${mt('package', t('feedLeft'), m0(data.feedDue))}${mt('droplet', t('litres'), qtyf(litres) + ' L')}</div>
+      <div class="sumboxes"><div class="sumbox main${bal < 0 ? ' neg' : ''}"><b class="num">${rs0(Math.abs(bal))}</b><span>${esc(t(bal < 0 ? 'youOwe' : 'toReceive'))}</span></div>
+        <div class="sumbox"><b class="num">${rs0(data.advance)}</b><span>${esc(t('advLeft'))}</span></div>
+        ${num(data.feedDue) > 0 ? `<div class="sumbox"><b class="num">${rs0(data.feedDue)}</b><span>${esc(t('feedLeft'))}</span></div>` : ''}</div>
+      <p class="upd">${ic('clock')}${esc(t('updatedAt'))}: ${esc(upd)}</p>
       <div class="chips">${chip('thisCycle')}${chip('lastCycle')}${chip('thisMonth')}${chip('last90')}</div>
-      ${ui.tab === 'milk' ? `<div class="mts">${sm(t('milkAmt'), money(amt))}${sm(t('daysPoured'), new Set(ms.map(x => x.d)).size)}${sm(t('avgRate'), litres ? money(amt / litres) : '–')}${sm(t('avgFat'), wavg(ms, 'f') || '–')}${sm(t('avgSnf'), wavg(ms, 'n') || '–')}${sm(t('milkEntries'), ms.length)}</div>
-      <div class="card"><div class="card-h"><h2>${esc(t('last14'))}</h2></div>${chart(data.milk || [])}</div>` : ''}
+      <div class="ovgrid">${ov('droplet', t('totalMilk'), qtyf(litres) + ' L', `${ms.length} ${t('milkEntries')}`)}${ov('banknote', t('milkAmt'), rs0(amt), litres ? `${t('avgRate')} ${money(amt / litres)}` : '')}
+        ${ov('calendar', t('daysPoured'), new Set(ms.map(x => x.d)).size)}${ov('flask', t('avgFat'), fatA || '–', `${t('avgSnf')} ${snfA || '–'}`)}</div>
+      ${seg}
+      ${ui.tab === 'milk' ? `<div class="card"><div class="card-h"><h2>${esc(t('last14'))}</h2></div>${chart(data.milk || [])}</div>` : ''}
       <div class="sec-h"><span>${esc(t(ui.tab === 'milk' ? 'milkEntries' : ui.tab === 'account' ? 'accountTab' : 'bills'))}</span></div>${body}`;
   }
 
@@ -190,29 +196,31 @@
     document.title = data ? `${data.farmer.name} · ${data.dairy || t('app')}` : t('farmerLogin');
     $('#fLang').innerHTML = Object.keys(I18N).map(k => `<option value="${k}"${lang() === k ? ' selected' : ''}>${esc(I18N[k]._name)}</option>`).join('');
     let html;
+    const trust = `<div class="trust"><span>${ic('cloud-off')}${esc(t('trustOffline'))}</span><span>${ic('lock')}${esc(t('trustSafe'))}</span><span>${ic('cow')}${esc(t('trustFarmer'))}</span></div>`;
+    const card = (title, sub, inner) => `<div class="start fstart"><div class="start-card"><div class="brandrow"><img src="icons/logo.png" alt=""><span><b>${esc(t('app'))}</b><small>${esc(t('roleFarmer'))}</small></span></div>
+        ${title ? `<h1 class="start-title">${esc(title)}</h1>` : ''}${sub ? `<p class="start-sub">${sub}</p>` : ''}${inner}</div></div>`;
     if (data) html = view();
-    else if (gUser && gEntries && gEntries.length > 1) html = `<div class="card flush"><div class="card-h"><h2>${esc(t('chooseDairy'))}</h2></div><ul class="list">${gEntries.map(x => `<li class="tap" data-act="gpick" data-v="${esc(x.k)}"><span class="stat-ic">${ic('storefront')}</span><div class="grow"><b>${esc(x.dairy || t('app'))}</b><small>#${esc(x.farmer.code)} · ${esc(x.farmer.name)}</small></div>${ic('chevron-right', 'chev')}</li>`).join('')}</ul></div>`;
-    else if (gUser && !data && !ui.busy) html = `<div class="card auth"><div class="empty"><span class="bubble">${ic('info')}</span><span>${esc(t(ui.err || 'noGmailData'))}</span><b class="ink">${esc(gUser.email || '')}</b></div>
-        <p class="note center">${esc(t('noGmailHelp'))}</p>
-        <div class="actions fill"><button class="btn btn-primary" data-act="gload">${ic('refresh-cw')}${esc(t('refresh'))}</button><button class="btn" data-act="logout">${ic('log-out')}${esc(t('logout'))}</button></div></div>`;
-    else if (!data && ui.busy) html = `<div class="card">${empty('refresh-cw', t('syncing'))}</div>`;
+    else if (gUser && gEntries && gEntries.length > 1) html = card(t('chooseDairy'), '', `<ul class="list">${gEntries.map(x => `<li class="tap" data-act="gpick" data-v="${esc(x.k)}"><span class="stat-ic">${ic('storefront')}</span><div class="grow"><b>${esc(x.dairy || t('app'))}</b><small>#${esc(x.farmer.code)} · ${esc(x.farmer.name)}</small></div>${ic('chevron-right', 'chev')}</li>`).join('')}</ul>`);
+    else if (gUser && !data && !ui.busy) html = card(t(ui.err || 'noGmailData'), `<b class="ink">${esc(gUser.email || '')}</b>`, `<p class="note center">${esc(t('noGmailHelp'))}</p>
+        <div class="actions fill"><button class="btn btn-primary" data-act="gload">${ic('refresh-cw')}${esc(t('refresh'))}</button><button class="btn" data-act="logout">${ic('log-out')}${esc(t('logout'))}</button></div>`);
+    else if (!data && ui.busy) html = card('', '', empty('refresh-cw', t('syncing')));
     else if (!st.token && !ui.linkMode) html = `<div class="start fstart"><div class="start-card"><div class="brandrow"><img src="icons/logo.png" alt=""><span><b>${esc(t('app'))}</b><small>${esc(t('roleFarmer'))}</small></span></div>
         <img class="hero-pic" src="icons/icon-512.png" alt="">
         <h1 class="start-title">${esc(t('welcome'))}</h1><p class="start-sub">${esc(t('farmerSignIn'))}</p>
         ${fa ? `<button class="btn btn-lg gbtn" data-act="google">${G_LOGO}${esc(t('withGoogle'))}</button>` : ''}
         ${ui.err ? `<div class="notice">${ic('triangle-alert')}<span>${esc(t(ui.err))}</span></div>` : ''}
         <button class="btn btn-lg" data-act="linkMode">${ic('key')}${esc(t('haveLink'))}</button>
-        <div class="start-links"><a class="linkbtn" href="index.html#choose">${ic('storefront')}${esc(t('imDairy'))}</a></div></div></div>`;
-    else if (!st.token) html = `<div class="card auth"><div class="empty"><span class="bubble">${ic('users')}</span><span>${esc(t('noLink'))}</span></div>
+        <div class="start-links"><a class="linkbtn" href="index.html#choose">${ic('storefront')}${esc(t('imDairy'))}</a></div>${trust}</div></div>`;
+    else if (!st.token) html = card(t('haveLink'), esc(t('noLink')), `
         <form id="linkForm" novalidate><label class="field">${esc(t('pasteLink'))}<input id="link" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="https://…/farmer.html#…"></label>
         ${ui.err ? `<div class="notice">${ic('triangle-alert')}<span>${esc(t(ui.err))}</span></div>` : ''}
         <button class="btn btn-primary btn-lg">${esc(t('continue'))}</button>
-        <div class="actions fill"><button type="button" class="btn" data-act="linkBack">${ic('arrow-left')}${esc(t('back'))}</button></div></form></div>`;
-    else if (!data) html = `<div class="card auth"><div class="empty"><span class="bubble">${ic('users')}</span><span>${esc(t('enterPin'))}</span></div>
+        <div class="actions fill"><button type="button" class="btn" data-act="linkBack">${ic('arrow-left')}${esc(t('back'))}</button></div></form>${trust}`);
+    else if (!data) html = card(t('pin'), esc(t('enterPin')), `
         <form id="pinForm" novalidate><label class="field">${esc(t('pin'))}<input id="pin" class="big" type="password" inputmode="numeric" autocomplete="off" maxlength="8"></label>
         ${ui.err ? `<div class="notice">${ic('triangle-alert')}<span>${esc(t(ui.err))}</span></div>` : ''}
         <button class="btn btn-primary btn-lg"${ui.busy ? ' disabled' : ''}>${esc(t(ui.busy ? 'syncing' : 'open'))}</button>
-        <div class="actions fill"><button type="button" class="btn" data-act="forget">${esc(t('otherLink'))}</button></div></form></div>`;
+        <div class="actions fill"><button type="button" class="btn" data-act="forget">${esc(t('otherLink'))}</button></div></form>${trust}`);
     else html = view();
     $('#view').innerHTML = `<div class="narrow">${html}</div>`;
   }
