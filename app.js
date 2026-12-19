@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '9.8.0';
+const APP_VERSION = '9.8.1';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -1359,6 +1359,8 @@ function billHtml(b, from, to, part) {
       <div class="r"><b>${esc(fday(from))} – ${esc(fdate(to))}</b><span>${esc(t('billDate'))}: ${esc(fdate(today()))}</span></div></div>
     <div class="bill-party"><span class="lbl">${esc(t('farmer'))}</span><b>${esc(f.code)} · ${esc(f.name)}</b>
       <span>${esc([f.village, f.phone, t(f.type || 'cow')].filter(Boolean).join(' · '))}</span></div>
+    <div class="bill-sum"><div><span>${esc(t('totalLitres'))}</span><b>${qtyf(b.litres)} L</b></div><div><span>${esc(t('milkAmt'))}</span><b>${money(b.milkAmt)}</b></div>
+      <div><span>${esc(t('paid'))}</span><b>${money(b.paid)}</b></div><div class="main"><span>${esc(t(b.net < 0 ? 'farmerOwes' : 'netPayable'))}</span><b>${money(Math.abs(b.net))}</b></div></div>
     ${muster}
     <div class="bill-foot">
       <div>${b.pt.some(x => !GIVEN.has(x.type)) ? `<table class="ded"><thead><tr><th>${esc(t('date'))}</th><th>${esc(t('note'))}</th><th class="r">${esc(t('amount'))}</th></tr></thead>

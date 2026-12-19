@@ -155,15 +155,19 @@
         <tbody>${dates.map(d => `<tr><td class="d">${esc(fday(d))}</td>${cells(days[d]?.M)}${cells(days[d]?.E)}</tr>`).join('')}</tbody>
         <tfoot><tr><td class="d">${esc(t('total'))}</td>${cells(pm.filter(x => x.s === 'M'))}${cells(pm.filter(x => x.s === 'E'))}</tr></tfoot></table></div>`;
     if (part === 'muster') return muster;
+    const sb = (l, v, cls = '') => `<div class="${cls}"><span>${esc(l)}</span><b>${v}</b></div>`;
     return `<div class="billdoc bill">
-      <div class="bill-head"><div><h3>${esc(data.dairy || t('app'))}</h3><span>${esc(t('milkBill'))}</span></div><div class="r"><b>${esc(fday(c.from))} – ${esc(fdate(c.to))}</b></div></div>
+      <div class="bill-head"><div class="bill-brand"><img src="icons/logo.png" alt=""><div><h3>${esc(data.dairy || t('app'))}</h3><span>${esc(t('milkBill'))}</span></div></div>
+        <div class="r"><b>${esc(fday(c.from))} – ${esc(fdate(c.to))}</b><span>${esc(t('billDate'))}: ${esc(fdate(today()))}</span></div></div>
       <div class="bill-party"><span class="lbl">${esc(t('farmer'))}</span><b>${esc(f.code)} · ${esc(f.name)}</b><span>${esc([f.village, t(f.type || 'cow')].filter(Boolean).join(' · '))}</span></div>
+      <div class="bill-sum">${sb(t('totalLitres'), qtyf(c.litres) + ' L')}${sb(t('milkAmt'), money(c.milk))}${sb(t('paid'), money(c.paid))}${sb(t(c.net < 0 ? 'farmerOwes' : 'netPayable'), money(Math.abs(num(c.net))), 'main')}</div>
       ${muster}
-      <div class="bill-foot"><div>${pt.length ? `<table class="ded"><tbody>${pt.map(x => `<tr><td class="nw">${esc(fday(x.d))}</td><td>${esc([t('s_' + x.t), x.n].filter(Boolean).join(' · '))}</td><td class="r">${x.t === 'bonus' ? '+' : '−'}${r2(x.a).toFixed(2)}</td></tr>`).join('')}</tbody></table>` : ''}</div>
+      <div class="bill-foot"><div>${pt.length ? `<table class="ded"><thead><tr><th>${esc(t('date'))}</th><th>${esc(t('note'))}</th><th class="r">${esc(t('amount'))}</th></tr></thead><tbody>${pt.map(x => `<tr><td class="nw">${esc(fday(x.d))}</td><td>${esc([t('s_' + x.t), x.n].filter(Boolean).join(' · '))}</td><td class="r">${x.t === 'bonus' ? '+' : '−'}${r2(x.a).toFixed(2)}</td></tr>`).join('')}</tbody></table>` : ''}</div>
         <dl class="kv"><dt>${esc(t('totalLitres'))}</dt><dd>${qtyf(c.litres)} L</dd><dt>${esc(t('milkAmt'))}</dt><dd>${money(c.milk)}</dd>
           ${num(c.bonus) ? `<dt>${esc(t('bonus'))}</dt><dd>${money(c.bonus)}</dd>` : ''}<dt>${esc(t('opening'))}</dt><dd>${money(c.opening)}</dd>
           <dt>${esc(t('deductions'))}</dt><dd>${money(-Math.abs(num(c.ded)) || 0)}</dd><dt>${esc(t('paid'))}</dt><dd>${money(-Math.abs(num(c.paid)) || 0)}</dd>
-          <dt class="tot">${esc(t(c.net < 0 ? 'farmerOwes' : 'netPayable'))}</dt><dd class="tot">${money(Math.abs(c.net))}</dd></dl></div></div>`;
+          <dt class="tot">${esc(t(c.net < 0 ? 'farmerOwes' : 'netPayable'))}</dt><dd class="tot">${money(Math.abs(c.net))}</dd></dl></div>
+      <div class="bill-sign"><span>${esc(t('farmerSign'))}</span><span>${esc(t('dairySign'))}</span></div></div>`;
   }
 
   /** On-screen bill in the app's card layout; billHtml stays the printed copy. */

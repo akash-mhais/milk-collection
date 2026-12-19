@@ -1085,6 +1085,40 @@ dialog #toast{position:fixed}
 @media (min-width:960px){body.fapp #nav .t-more{display:flex!important}}
 .sec-h .linkbtn{border:0;background:none;padding:4px 0;color:var(--accent-hi);font:600 14px/1.3 var(--fh);cursor:pointer}
 
+/* printed bill: Dairy Green */
+.billdoc.bill{--bk:#2f855f;--bk-hi:#1d6646;--bk-soft:#d5ecdf;--bk-tint:#eef6ef;--bk-line:#cfdcd2;color:#14302a;font-family:"Hind","Noto Sans Devanagari","Noto Sans Gujarati",sans-serif}
+.billdoc.bill h3,.billdoc.bill b,.billdoc.bill th,.billdoc.bill .kv .tot{font-family:var(--fh)}
+.billdoc.bill .bill-head{align-items:center;padding:12px 16px;margin-bottom:12px;border:0;border-radius:14px;background:var(--bk);color:#fff}
+.billdoc.bill .bill-head h3{color:#fff;line-height:1.25}
+.billdoc.bill .bill-head span{color:rgba(255,255,255,.88)}
+.billdoc.bill .bill-head b{color:#fff}
+.billdoc.bill .bill-brand img{width:46px;height:46px;border-radius:50%;background:#fff;border:2px solid #fff}
+.billdoc.bill .bill-party{padding:9px 14px;margin-bottom:10px;border:1px solid var(--bk-line);border-left:4px solid var(--bk);border-radius:10px}
+.billdoc.bill .bill-party .lbl{font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--bk-hi)}
+.bill-sum{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}
+.bill-sum div{display:flex;flex-direction:column;gap:2px;padding:8px 12px;border:1px solid var(--bk-line);border-radius:10px;background:var(--bk-tint)}
+.bill-sum span{font-size:11.5px;color:#3d524b}
+.bill-sum b{font-size:15px;font-variant-numeric:tabular-nums;white-space:nowrap;color:#14302a}
+.bill-sum .main{background:var(--bk);border-color:var(--bk)}
+.bill-sum .main span,.bill-sum .main b{color:#fff}
+.billdoc.bill .tablewrap{border:1px solid var(--bk-line);border-radius:10px;overflow:hidden}
+.billdoc.bill table.muster{border:0}
+.billdoc.bill .muster th,.billdoc.bill .muster td{border-color:var(--bk-line)}
+.billdoc.bill .muster thead th{background:var(--bk-tint);color:var(--bk-hi)}
+.billdoc.bill .muster thead th.eh{background:var(--bk-soft)}
+.billdoc.bill .muster tbody tr:nth-child(even) td{background:#fafcf8}
+.billdoc.bill .muster tfoot td{background:var(--bk-soft);color:var(--bk-hi)}
+.billdoc.bill .muster .d{font-weight:600}
+.billdoc.bill table.ded{border:1px solid var(--bk-line);border-radius:10px;border-collapse:separate;border-spacing:0;overflow:hidden}
+.billdoc.bill table.ded th{background:var(--bk-tint);color:var(--bk-hi);text-align:left;font-size:11.5px}
+.billdoc.bill table.ded th.r{text-align:right}
+.billdoc.bill table.ded th,.billdoc.bill table.ded td{padding:5px 9px;border-bottom:1px solid var(--bk-line)}
+.billdoc.bill table.ded tr:last-child td{border-bottom:0}
+.billdoc.bill .bill-foot .kv{border-color:var(--bk-line);background:#fff}
+.billdoc.bill .kv dt{color:#3d524b}
+.billdoc.bill .kv .tot{padding-top:10px;border-top:2px solid var(--bk);color:var(--bk-hi);font-size:16px}
+.billdoc.bill .bill-sign span{border-top-color:var(--bk)}
+
 /* ---------- phones: everything fits the screen ---------- */
 .start .btn,.start-card .btn{max-width:100%;white-space:normal;height:auto;min-height:52px;padding-top:10px;padding-bottom:10px;line-height:1.25;text-align:center}
 .start-card{min-width:0;max-width:100%}
@@ -1201,6 +1235,9 @@ img,svg,video,canvas{max-width:100%}
   body>*:not(#print){display:none!important}
   #print{display:block}
   .billdoc{page-break-after:always;color:#000}
+  .billdoc.bill{color:#14302a}
+  .bill-sum b{font-size:12pt}
+  .billdoc.bill .bill-head h3{font-size:17pt}
   .billdoc:last-child{page-break-after:auto}
 }
 @media (prefers-reduced-motion:reduce){
