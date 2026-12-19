@@ -1080,6 +1080,11 @@ dialog #toast{position:fixed}
 
 .phead small{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.35}
 
+/* farmer app bottom bar */
+#nav .t-milk{order:2} #nav .t-account{order:3}
+@media (min-width:960px){body.fapp #nav .t-more{display:flex!important}}
+.sec-h .linkbtn{border:0;background:none;padding:4px 0;color:var(--accent-hi);font:600 14px/1.3 var(--fh);cursor:pointer}
+
 /* ---------- phones: everything fits the screen ---------- */
 .start .btn,.start-card .btn{max-width:100%;white-space:normal;height:auto;min-height:52px;padding-top:10px;padding-bottom:10px;line-height:1.25;text-align:center}
 .start-card{min-width:0;max-width:100%}

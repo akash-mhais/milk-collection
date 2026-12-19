@@ -26,7 +26,7 @@
   if (m) { keep(); history.replaceState(null, '', location.pathname); }   // keep the secret out of the address bar
 
   let data = null, offline = false;
-  const ui = { fp: 'thisCycle', tab: 'milk', err: '', busy: false, linkMode: false };
+  const ui = { fp: 'thisCycle', tab: 'home', err: '', busy: false, linkMode: false, lim: 25 };
 
   /* ---------- Google sign-in ---------- */
   let fa = null, gUser = null, gEntries = null, gReady = false;
@@ -77,6 +77,22 @@
   const fdate = s => s ? new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short', year: 'numeric' }).format(toDate(s)) : '';
   const fday = s => s ? new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short' }).format(toDate(s)) : '';
   const sess = s => t(s === 'M' ? 'morning' : 'evening');
+  const HAPTIC_KEY = 'milk.haptics';
+  const hapticsOn = () => { try { return localStorage.getItem(HAPTIC_KEY) !== 'off'; } catch (e) { return true; } };
+  function buzz(kind = 'tap') {
+    if (!hapticsOn()) return;
+    try {
+      if (window.MilkNative && typeof window.MilkNative.haptic === 'function') return window.MilkNative.haptic(kind);
+      if (navigator.vibrate && navigator.userActivation?.hasBeenActive && matchMedia('(pointer:coarse)').matches) navigator.vibrate({ tap: 8, ok: [14, 50, 20], error: [35, 60, 35] }[kind] || 8);
+    } catch (e) { /* vibration is optional */ }
+  }
+  function applyTheme() {
+    const th = st.theme || 'auto';
+    document.documentElement.dataset.theme = th;
+    const dark = th === 'dark' || (th === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+    const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = dark ? '#0f1714' : '#f7f3ea';
+    return dark;
+  }
 
   async function sha(s) {
     const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
@@ -172,51 +188,93 @@
       <div class="card flush bvtable">${billHtml(c, 'muster')}</div></div>`;
   }
 
+  const TABS = [['home', 'house', 'home'], ['milk', 'droplet', 'milkTab'], ['account', 'hand-coins', 'accountTab'], ['bills', 'receipt-text', 'bills'], ['more', 'dots-three', 'more']];
+  const LIM = 25;
+  const rs0 = n => (r2(num(n)) < 0 ? '−' : '') + '₹' + Math.round(Math.abs(num(n))).toLocaleString('en-IN');
+  const ov = (icon, label, value, note = '') => `<div class="ov">${ic(icon)}<span class="l">${esc(label)}</span><b class="num${String(value).length > 9 ? ' sm' : ''}">${value}</b>${note ? `<small>${esc(note)}</small>` : ''}</div>`;
+  const secH = (title, extra = '') => `<div class="sec-h"><h3>${esc(title)}</h3>${extra}</div>`;
+  const moreBtn = n => n > ui.lim ? `<button class="btn showmore" data-act="more">${ic('chevron-down')}${esc(t('showMore'))} <span class="num">(${n - ui.lim})</span></button>` : '';
+  const milkRow = x => `<li><span class="code">${ic(x.s === 'M' ? 'sun' : 'moon')}</span>
+      <div class="grow"><b>${esc(fday(x.d))}</b><small class="num">${esc(t('fat'))} ${esc(x.f || '–')} · ${esc(t('snf'))} ${esc(x.n || '–')} · ${money(x.r)}</small></div>
+      <div class="amt"><span class="mpill${x.s === 'E' ? ' e' : ''} num">${qtyf(x.q)} L · ${esc(sess(x.s))}</span><small class="num">${money(x.a)}</small></div></li>`;
+  const txnRow = x => `<li><span class="code">${ic(x.t === 'feed' || x.t === 'feedcut' ? 'leaf' : x.t === 'payment' ? 'wallet' : 'hand-coins')}</span><div class="grow"><b>${esc(t('s_' + x.t))}</b><small>${esc(fday(x.d))}${x.n ? ' · ' + esc(x.n) : ''}</small></div>
+      <div class="amt num${x.t === 'bonus' ? ' pos' : x.t === 'advance' || x.t === 'feed' ? '' : ' neg'}">${x.t === 'bonus' ? '+' : x.t === 'advance' || x.t === 'feed' ? '' : '−'}${money(x.a)}</div></li>`;
+  function billCard(c, i) {
+    const tot = r2(num(c.net) + num(c.paid)), pct = tot > 0 ? Math.min(100, Math.round(num(c.paid) / tot * 100)) : 100;
+    const badge = c.net < 0 ? `<span class="badge neg">${esc(t('farmerOwes'))}</span>` : c.net === 0 ? `<span class="badge">${esc(t('fullyPaid'))}</span>`
+      : c.paid > 0 ? `<span class="badge warn">${esc(t('partPaid'))}</span>` : `<span class="badge line warn">${esc(t('due'))}</span>`;
+    return `<li class="bcard"><div class="bc-top" data-act="bill" data-v="${i}"><div style="min-width:0"><b>${esc(fday(c.from))} – ${esc(fdate(c.to))}</b><small class="num">${qtyf(c.litres)} L · ${money(c.milk)}</small></div>${badge}</div>
+      <div class="bc-cols"><div><span>${esc(t('totalBill'))}</span><b class="num">${rs0(tot)}</b></div><div><span>${esc(t('paid'))}</span><b class="num pos">${rs0(c.paid)}</b></div>
+        <div><span>${esc(t(c.net < 0 ? 'farmerOwes' : 'due'))}</span><b class="num${c.net !== 0 ? ' neg' : ''}">${rs0(Math.abs(c.net))}</b></div></div>
+      <div class="bc-barrow"><div class="bc-bar"><i style="width:${pct}%"></i></div><span class="num">${pct}% ${esc(t('pctPaid'))}</span></div>
+      <div class="bc-acts one"><button class="btn" data-act="bill" data-v="${i}">${ic('receipt-text')}${esc(t('viewBill'))}</button></div></li>`;
+  }
+
   function view() {
     const f = data.farmer, P = periods(), [from, to] = P[ui.fp] || P.thisCycle, bal = num(data.balance);
-    const ms = (data.milk || []).filter(x => x.d >= from && x.d <= to).slice().reverse(), ts = (data.txns || []).filter(x => x.d >= from && x.d <= to).slice().reverse();
+    const inP = x => x.d >= from && x.d <= to;
+    const ms = (data.milk || []).filter(inP).slice().reverse(), ts = (data.txns || []).filter(inP).slice().reverse();
     const litres = sum(ms, 'q'), amt = sum(ms, 'a');
-    const rs0 = n => (r2(num(n)) < 0 ? '−' : '') + '₹' + Math.round(Math.abs(num(n))).toLocaleString('en-IN');
-    let body;
-    if (ui.tab === 'milk') body = `<div class="card flush">${ms.length ? `<ul class="list">${ms.map(x => `<li><span class="code">${ic(x.s === 'M' ? 'sun' : 'moon')}</span>
-        <div class="grow"><b>${esc(fday(x.d))}</b><small class="num">${esc(t('fat'))} ${esc(x.f || '–')} · ${esc(t('snf'))} ${esc(x.n || '–')} · ${money(x.r)}</small></div>
-        <div class="amt"><span class="mpill${x.s === 'E' ? ' e' : ''} num">${qtyf(x.q)} L · ${esc(sess(x.s))}</span><small class="num">${money(x.a)}</small></div></li>`).join('')}</ul>` : empty('milk', t('noEntries'))}</div>`;
-    else if (ui.tab === 'account') body = `<div class="card flush">${ts.length ? `<ul class="list">${ts.map(x => `<li><span class="code">${ic(x.t === 'feed' || x.t === 'feedcut' ? 'leaf' : x.t === 'payment' ? 'wallet' : 'hand-coins')}</span><div class="grow"><b>${esc(t('s_' + x.t))}</b><small>${esc(fday(x.d))}${x.n ? ' · ' + esc(x.n) : ''}</small></div>
-        <div class="amt num${x.t === 'bonus' ? ' pos' : x.t === 'advance' || x.t === 'feed' ? '' : ' neg'}">${x.t === 'bonus' ? '+' : x.t === 'advance' || x.t === 'feed' ? '' : '−'}${money(x.a)}</div></li>`).join('')}</ul>` : empty('hand-coins', t('noEntries'))}</div>`;
-    else body = `<div class="card flush">${(data.cycles || []).length ? `<ul class="list">${data.cycles.map((c, i) => {
-        const tot = r2(num(c.net) + num(c.paid)), pct = tot > 0 ? Math.min(100, Math.round(num(c.paid) / tot * 100)) : 100;
-        const badge = c.net < 0 ? `<span class="badge neg">${esc(t('farmerOwes'))}</span>` : c.net === 0 ? `<span class="badge">${esc(t('fullyPaid'))}</span>`
-          : c.paid > 0 ? `<span class="badge warn">${esc(t('partPaid'))}</span>` : `<span class="badge line warn">${esc(t('due'))}</span>`;
-        return `<li class="bcard"><div class="bc-top" data-act="bill" data-v="${i}"><div style="min-width:0"><b>${esc(fday(c.from))} – ${esc(fdate(c.to))}</b><small class="num">${qtyf(c.litres)} L · ${money(c.milk)}</small></div>${badge}</div>
-          <div class="bc-cols"><div><span>${esc(t('totalBill'))}</span><b class="num">${rs0(tot)}</b></div><div><span>${esc(t('paid'))}</span><b class="num pos">${rs0(c.paid)}</b></div>
-            <div><span>${esc(t(c.net < 0 ? 'farmerOwes' : 'due'))}</span><b class="num${c.net !== 0 ? ' neg' : ''}">${rs0(Math.abs(c.net))}</b></div></div>
-          <div class="bc-bar"><i style="width:${pct}%"></i></div>
-          <div class="bc-pct"><span class="num">${pct}% ${esc(t('pctPaid'))}</span>${c.net > 0 ? `<span class="num">${100 - pct}% ${esc(t('pctLeft'))}</span>` : `<span class="badge">${ic('circle-check')}${esc(t('fullyPaid'))}</span>`}</div>
-          <div class="bc-acts one"><button class="btn" data-act="bill" data-v="${i}">${ic('receipt-text')}${esc(t('viewBill'))}</button></div></li>`; }).join('')}</ul>` : empty('receipt-text', t('noBills'))}</div>`;
     const chip = k => `<button class="chip${ui.fp === k ? ' on' : ''}" data-act="fp" data-v="${k}">${esc(t(k))}</button>`;
-    const seg = `<div class="seg" role="group">${[['milk', 'milkEntries'], ['account', 'accountTab'], ['bills', 'bills']].map(([k, l]) => `<button data-act="tab" data-v="${k}" class="${ui.tab === k ? 'on' : ''}" aria-pressed="${ui.tab === k}">${esc(t(l))}</button>`).join('')}</div>`;
-    const ov = (icon, label, value, note = '') => `<div class="ov">${ic(icon)}<span class="l">${esc(label)}</span><b class="num${String(value).length > 9 ? ' sm' : ''}">${value}</b>${note ? `<small>${esc(note)}</small>` : ''}</div>`;
+    const chips = `<div class="chips">${chip('thisCycle')}${chip('lastCycle')}${chip('thisMonth')}${chip('last90')}</div>`;
     const upd = new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(num(data.updated)));
-    const fatA = wavg(ms, 'f'), snfA = wavg(ms, 'n');
-    return `${offline ? `<div class="notice">${ic('cloud-off')}<span>${esc(t('syncOffline'))}</span></div>` : ''}
-      <div class="phead">${avatar(f)}<div class="grow" style="min-width:0"><h2>${esc(f.name)}</h2><small><span class="act">${esc(data.dairy || t('app'))}</span> · <span class="num">#${esc(f.code)}</span>${esc([t(f.type || 'cow'), f.village].filter(Boolean).map(x => ' · ' + x).join(''))}</small></div>
-        <button class="btn btn-icon" data-act="refresh" aria-label="${esc(t('refresh'))}">${ic('refresh-cw')}</button><button class="btn btn-icon" data-act="logout" aria-label="${esc(t('logout'))}">${ic('log-out')}</button></div>
-      <div class="sumboxes"><div class="sumbox main${bal < 0 ? ' neg' : ''}"><b class="num">${rs0(Math.abs(bal))}</b><span>${esc(t(bal < 0 ? 'youOwe' : 'toReceive'))}</span></div>
+    const off = offline ? `<div class="notice">${ic('cloud-off')}<span>${esc(t('syncOffline'))}</span></div>` : '';
+    const sums = `<div class="sumboxes"><div class="sumbox main${bal < 0 ? ' neg' : ''}"><b class="num">${rs0(Math.abs(bal))}</b><span>${esc(t(bal < 0 ? 'youOwe' : 'toReceive'))}</span></div>
         <div class="sumbox"><b class="num">${rs0(data.advance)}</b><span>${esc(t('advLeft'))}</span></div>
-        ${num(data.feedDue) > 0 ? `<div class="sumbox"><b class="num">${rs0(data.feedDue)}</b><span>${esc(t('feedLeft'))}</span></div>` : ''}</div>
-      <p class="upd">${ic('clock')}${esc(t('updatedAt'))}: ${esc(upd)}</p>
-      <div class="chips">${chip('thisCycle')}${chip('lastCycle')}${chip('thisMonth')}${chip('last90')}</div>
-      <div class="ovgrid">${ov('droplet', t('totalMilk'), qtyf(litres) + ' L', `${ms.length} ${t('milkEntries')}`)}${ov('banknote', t('milkAmt'), rs0(amt), litres ? `${t('avgRate')} ${money(amt / litres)}` : '')}
-        ${ov('calendar', t('daysPoured'), new Set(ms.map(x => x.d)).size)}${ov('flask', t('avgFat'), fatA || '–', `${t('avgSnf')} ${snfA || '–'}`)}</div>
-      ${seg}
-      ${ui.tab === 'milk' ? `<div class="card"><div class="card-h"><h2>${esc(t('last14'))}</h2></div>${chart(data.milk || [])}</div>` : ''}
-      <div class="sec-h"><span>${esc(t(ui.tab === 'milk' ? 'milkEntries' : ui.tab === 'account' ? 'accountTab' : 'bills'))}</span></div>${body}`;
+        ${num(data.feedDue) > 0 ? `<div class="sumbox"><b class="num">${rs0(data.feedDue)}</b><span>${esc(t('feedLeft'))}</span></div>` : ''}</div>`;
+    const tiles = list => { const l = sum(list, 'q'), a = sum(list, 'a'), fa = wavg(list, 'f'), sa = wavg(list, 'n');
+      return `<div class="ovgrid">${ov('droplet', t('totalMilk'), qtyf(l) + ' L', `${list.length} ${t('milkEntries')}`)}${ov('indian-rupee', t('milkAmt'), rs0(a), l ? `${t('avgRate')} ${money(a / l)}` : '')}
+        ${ov('calendar-dots', t('daysPoured'), new Set(list.map(x => x.d)).size)}${ov('flask', t('avgFat'), fa || '–', `${t('avgSnf')} ${sa || '–'}`)}</div>`; };
+    const cycles = data.cycles || [];
+
+    if (ui.tab === 'home') {
+      const [cf, ct] = P.thisCycle, cyc = (data.milk || []).filter(x => x.d >= cf && x.d <= ct), recent = (data.milk || []).slice(-5).reverse();
+      return `${off}
+        <div class="phead">${avatar(f)}<div class="grow" style="min-width:0"><h2>${esc(t('hello'))}, ${esc(f.name)}</h2><small><span class="num">#${esc(f.code)}</span>${esc([t(f.type || 'cow'), f.village].filter(Boolean).map(x => ' · ' + x).join(''))}</small></div>
+          <button class="btn btn-icon" data-act="refresh" aria-label="${esc(t('refresh'))}">${ic('refresh-cw')}</button></div>
+        ${sums}<p class="upd">${ic('clock')}${esc(t('updatedAt'))}: ${esc(upd)}</p>
+        ${secH(t('thisCycle'), `<span class="badge line">${esc(fday(cf))} – ${esc(fday(ct))}</span>`)}${tiles(cyc)}
+        <div class="card"><div class="card-h"><h2>${esc(t('last14'))}</h2></div>${chart(data.milk || [])}</div>
+        ${cycles.length ? `${secH(t('latestBill'), `<button class="linkbtn" data-act="tab" data-v="bills">${esc(t('seeAll'))}</button>`)}<div class="card flush"><ul class="list">${billCard(cycles[0], 0)}</ul></div>` : ''}
+        ${secH(t('recent'), `<button class="linkbtn" data-act="tab" data-v="milk">${esc(t('seeAll'))}</button>`)}
+        <div class="card flush">${recent.length ? `<ul class="list">${recent.map(milkRow).join('')}</ul>` : empty('milk', t('noEntries'))}</div>`;
+    }
+    if (ui.tab === 'milk') return `${off}${chips}${tiles(ms)}${secH(t('milkEntries'), `<span class="badge">${ms.length}</span>`)}
+        <div class="card flush">${ms.length ? `<ul class="list">${ms.slice(0, ui.lim).map(milkRow).join('')}</ul>` : empty('milk', t('noEntries'))}</div>${moreBtn(ms.length)}`;
+    if (ui.tab === 'account') return `${off}${sums}${chips}${secH(t('accountTab'), `<span class="badge">${ts.length}</span>`)}
+        <div class="card flush">${ts.length ? `<ul class="list">${ts.slice(0, ui.lim).map(txnRow).join('')}</ul>` : empty('hand-coins', t('noEntries'))}</div>${moreBtn(ts.length)}`;
+    if (ui.tab === 'bills') return `${off}${secH(t('bills'), `<span class="badge">${cycles.length}</span>`)}
+        <div class="card flush">${cycles.length ? `<ul class="list">${cycles.slice(0, ui.lim).map(billCard).join('')}</ul>` : empty('receipt-text', t('noBills'))}</div>${moreBtn(cycles.length)}`;
+    // more
+    const opt = (v, l, cur) => `<option value="${v}"${cur === v ? ' selected' : ''}>${esc(l)}</option>`;
+    return `${off}
+      <div class="card"><div class="bv-top">${avatar(f)}<div class="grow"><b>${esc(f.name)}</b><small><span class="num">#${esc(f.code)}</span>${esc([t(f.type || 'cow'), f.village].filter(Boolean).map(x => ' · ' + x).join(''))}</small></div></div>
+        <div class="bv-period">${ic('storefront')}<span>${esc(data.dairy || t('app'))}</span></div>
+        <p class="upd">${ic('clock')}${esc(t('updatedAt'))}: ${esc(upd)}</p>
+        <button class="btn btn-primary btn-lg" data-act="refresh">${ic('refresh-cw')}${esc(t('refresh'))}</button></div>
+      <div class="card"><div class="card-h ich"><h2><span class="hic">${ic('sliders-horizontal')}</span>${esc(t('preferences'))}</h2></div>
+        <div class="row2"><label>${esc(t('language'))}<select id="mLang">${Object.keys(I18N).map(k => opt(k, I18N[k]._name, lang())).join('')}</select></label>
+          <label>${esc(t('theme'))}<select id="mTheme">${opt('auto', t('themeAuto'), st.theme || 'auto')}${opt('light', t('themeLight'), st.theme)}${opt('dark', t('themeDark'), st.theme)}</select></label></div></div>
+      <div class="card"><div class="card-h ich"><h2><span class="hic">${ic('phone')}</span>${esc(t('haptics'))}</h2></div><label class="switchrow"><span><b>${esc(t('hapticsLabel'))}</b><small>${esc(t('hapticsNote'))}</small></span>
+        <input type="checkbox" id="sHaptic" class="switch" role="switch"${hapticsOn() ? ' checked' : ''}></label></div>
+      <div class="card"><div class="card-h ich"><h2><span class="hic">${ic('lock')}</span>${esc(t('trustSafe'))}</h2></div><p class="note">${esc(t('farmerReadOnly'))}</p>
+        <button class="btn btn-danger" data-act="logout">${ic('log-out')}${esc(t('logout'))}</button></div>`;
   }
 
   function render() {
     document.documentElement.lang = lang();
     $('#logo').innerHTML = '<img src="icons/logo.png" alt="">'; $('#logo').classList.add('pic');
-    $('#title').textContent = data?.dairy || t('app');
+    const dark = applyTheme(), inApp = !!data;
+    document.body.classList.toggle('solo', !inApp);
+    document.body.classList.toggle('fapp', inApp);
+    $('#nav').hidden = !inApp;
+    $('#fLang').hidden = inApp; $('#themeBtn').hidden = !inApp; $('#sub').hidden = !inApp;
+    $('#themeBtn').innerHTML = ic(dark ? 'sun' : 'moon');
+    $('#sub').textContent = fdate(today());
+    const tabLabel = (TABS.find(x => x[0] === ui.tab) || TABS[0])[2];
+    $('#title').textContent = inApp && ui.tab !== 'home' ? t(tabLabel) : data?.dairy || t('app');
+    if (inApp) $('#nav').innerHTML = `<div class="brand"><span class="logo pic"><img src="icons/logo.png" alt=""></span><b>${esc(data.dairy || t('app'))}</b></div>` +
+      TABS.map(([k, icon, l]) => `<button data-act="tab" data-v="${k}" class="t-${k}${ui.tab === k ? ' on' : ''}"${ui.tab === k ? ' aria-current="page"' : ''}>${ic(icon)}<span>${esc(t(l))}</span></button>`).join('');
     document.title = data ? `${data.farmer.name} · ${data.dairy || t('app')}` : t('farmerLogin');
     $('#fLang').innerHTML = Object.keys(I18N).map(k => `<option value="${k}"${lang() === k ? ' selected' : ''}>${esc(I18N[k]._name)}</option>`).join('');
     let html;
@@ -258,14 +316,23 @@
     }
     const p = $('#pin')?.value.trim(); if (p) load(p);
   });
-  document.addEventListener('change', e => { if (e.target.id === 'fLang') { st.lang = e.target.value; keep(); render(); } });
+  document.addEventListener('change', e => {
+    const id = e.target.id;
+    if (id === 'fLang' || id === 'mLang') { st.lang = e.target.value; keep(); render(); }
+    else if (id === 'mTheme') { st.theme = e.target.value; keep(); render(); }
+    else if (id === 'sHaptic') { try { localStorage.setItem(HAPTIC_KEY, e.target.checked ? 'on' : 'off'); } catch (er) { /* private mode */ } if (e.target.checked) buzz('ok'); }
+  });
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => render());
   document.addEventListener('click', e => {
     const el = e.target.closest('[data-act]'); if (!el) return;
+    buzz('tap');
     const a = el.dataset.act, v = el.dataset.v, d = $('#dlg');
-    if (a === 'fp') { ui.fp = v; render(); }
-    else if (a === 'tab') { ui.tab = v; render(); }
+    if (a === 'fp') { ui.fp = v; ui.lim = LIM; render(); }
+    else if (a === 'tab') { ui.tab = v; ui.lim = LIM; render(); window.scrollTo(0, 0); }
+    else if (a === 'more') { const y = window.scrollY; ui.lim += LIM; render(); window.scrollTo(0, y); }
+    else if (a === 'theme') { st.theme = applyTheme() ? 'light' : 'dark'; keep(); render(); }
     else if (a === 'refresh') { if (st.mode === 'google' && gUser) loadGoogle(); else load(st.pin); }
-    else if (a === 'logout') { if (fa && gUser) fa.signOut(); st = { lang: st.lang }; data = null; gEntries = null; ui.linkMode = false; keep(); render(); }
+    else if (a === 'logout') { if (fa && gUser) fa.signOut(); st = { lang: st.lang, theme: st.theme }; data = null; gEntries = null; ui.linkMode = false; ui.tab = 'home'; keep(); render(); window.scrollTo(0, 0); }
     else if (a === 'google') { ui.err = ''; googleIn(); }
     else if (a === 'gload') loadGoogle();
     else if (a === 'gpick') { const x = (gEntries || []).find(e => e.k === v); if (x) { data = x; st.mode = 'google'; st.gpick = x.k; st.cache = x; keep(); render(); } }
@@ -282,7 +349,7 @@
     else if (a === 'print') { if (window.MilkNative) window.MilkNative.print(); else window.print(); }
   });
   $('#dlg').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
-  window.milkBack = () => { const d = $('#dlg'); if (d.open) { d.close(); return true; } return false; };   // Android back button
+  window.milkBack = () => { const d = $('#dlg'); if (d.open) { d.close(); return true; } if (data && ui.tab !== 'home') { ui.tab = 'home'; render(); window.scrollTo(0, 0); return true; } return false; };   // Android back button
 
   const G_LOGO = '<svg class="glogo" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>';
   initAuth();
