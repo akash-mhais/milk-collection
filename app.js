@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '9.6.0';
+const APP_VERSION = '9.7.0';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -323,7 +323,7 @@ const pinHash = async p => [...new Uint8Array(await crypto.subtle.digest('SHA-25
 const isStaff = () => ui.role === 'staff';
 const STAFF_TABS = ['home', 'entry', 'farmers'];
 // What a staff PIN may do: take milk entries and look up farmers. Everything about money and settings stays with the owner.
-const STAFF_OK = new Set(['homePend', 'tab', 'session', 'day', 'picker', 'pick', 'saveMilk', 'editMilk', 'openMilk', 'cancelEdit', 'addFarmer', 'closeDlg', 'passbook', 'farmerBack',
+const STAFF_OK = new Set(['homePend', 'showMore', 'tab', 'session', 'day', 'picker', 'pick', 'saveMilk', 'editMilk', 'openMilk', 'cancelEdit', 'addFarmer', 'closeDlg', 'passbook', 'farmerBack',
   'fp', 'toggleTheme', 'waSlip', 'shiftPrint', 'shiftShare', 'lockNow', 'photoPick', 'photoClear', 'fFilter', 'btPrint', 'kp', 'homeShift', 'btShift', 'btUse', 'btChoose', 'btOpenSettings']);
 let hiddenAt = 0;
 function showLock(msg = '') {
@@ -562,7 +562,18 @@ const shiftText = () => { const d = shiftData(); return [head(), `${t('shiftRepo
 
 /* ---------- feedback: toast, sheet, confirm ---------- */
 let toastTimer;
+const HAPTIC_KEY = 'milk.haptics';
+const hapticsOn = () => { try { return localStorage.getItem(HAPTIC_KEY) !== 'off'; } catch { return true; } };
+/** A short vibration on taps, saves and errors. Uses the Android app's vibrator when there is one. */
+function buzz(kind = 'tap') {
+  if (!hapticsOn()) return;
+  try {
+    if (window.MilkNative && typeof window.MilkNative.haptic === 'function') return window.MilkNative.haptic(kind);
+    if (navigator.vibrate && navigator.userActivation?.hasBeenActive && matchMedia('(pointer:coarse)').matches) navigator.vibrate({ tap: 8, ok: [14, 50, 20], error: [35, 60, 35] }[kind] || 8);
+  } catch { /* vibration is optional */ }
+}
 function notify(msg, kind = 'ok', btnLabel, act) {
+  buzz(kind === 'error' ? 'error' : 'ok');
   const el = $('#toast');
   el.className = kind === 'error' ? 'error' : '';
   el.innerHTML = ic(kind === 'error' ? 'circle-alert' : 'circle-check') + `<span>${esc(msg)}</span>` +
@@ -719,7 +730,7 @@ VIEWS.home = () => {
       ${staff ? '' : qaBtn('chart-column', t('report'), ' data-act="page" data-v="report"')}
     </div>
   </div><div>
-    <div class="card" id="pendCard"><div class="card-h"><h2>${esc(t('pending'))} · ${esc(sessName(sess))}</h2><span class="num">${pend.length}</span></div>${pendingHtml(pend, 12)}</div>
+    <div class="card" id="pendCard"><div class="card-h"><h2>${esc(t('pending'))} · ${esc(sessName(sess))}</h2><span class="num">${pend.length}</span></div>${pendingHtml(pend, 8)}</div>
     <div class="card"><div class="card-h"><h2>${esc(t('last7'))}</h2></div>${chart(addDays(td, -6), td)}</div>
     <div class="card flush"><div class="card-h"><h2>${esc(t('recent'))}</h2></div>
       ${recent.length ? `<ul class="list">${recent.map(m => { const f = farmerById(m.farmer); return `<li class="tap" data-act="openMilk" data-id="${m.id}"><span class="okmark">${ic('check')}</span>
@@ -848,9 +859,9 @@ function staffProfile(f) {
     <div class="chips">${Object.keys(periods).map(k => chipBtn('fp', k, t(k), ui.fp === k)).join('')}</div>
     <div class="ovgrid">${ovTile('droplet', t('totalMilk'), qtyf(sum(ms, 'qty')) + ' L')}${ovTile('calendar-dots', t('daysPoured'), new Set(ms.map(m => m.date)).size)}</div>
     ${secH(t('milkEntries'), `<span class="badge">${ms.length}</span>`)}
-    <div class="card flush">${ms.length ? `<ul class="list">${ms.slice(0, 200).map(m => `<li><span class="code">${ic(m.session === 'M' ? 'sun' : 'moon')}</span>
+    <div class="card flush">${ms.length ? `<ul class="list">${ms.slice(0, ui.lim).map(m => `<li><span class="code">${ic(m.session === 'M' ? 'sun' : 'moon')}</span>
       <div class="grow"><b>${esc(fday(m.date))} · ${esc(sessName(m.session))}</b><small class="num">${esc(t('fat'))} ${esc(m.fat || '–')} · ${esc(t('snf'))} ${esc(m.snf || '–')}</small></div>
-      <div class="amt num">${qtyf(m.qty)} L</div></li>`).join('')}</ul>` : empty('milk', t('noEntries'))}</div></div>`;
+      <div class="amt num">${qtyf(m.qty)} L</div></li>`).join('')}</ul>` : empty('milk', t('noEntries'))}</div>${moreBtn(ms.length)}</div>`;
 }
 function farmerProfile(f) {
   if (isStaff()) return staffProfile(f);
@@ -864,17 +875,17 @@ function farmerProfile(f) {
   if (ui.fTab === 'milk') {
     body = `${secH(t('milkEntries'), `<span class="badge">${ms.length}</span>`)}
       ${ms.length ? `<div class="bacts"><button class="btn btn-sm" data-act="printFarmer">${ic('printer')}${esc(t('printStatement'))}</button><button class="btn btn-sm" data-act="printYear">${ic('calendar')}${esc(t('yearStatement'))}</button><button class="btn btn-sm" data-act="waStatement" data-id="${f.id}">${ic('whatsapp')}WhatsApp</button></div>` : ''}
-      <div class="card flush">${ms.length ? `<ul class="list">${ms.slice(0, 300).map(m => `<li class="tap" data-act="openMilk" data-id="${m.id}"><span class="code">${ic(m.session === 'M' ? 'sun' : 'moon')}</span>
+      <div class="card flush">${ms.length ? `<ul class="list">${ms.slice(0, ui.lim).map(m => `<li class="tap" data-act="openMilk" data-id="${m.id}"><span class="code">${ic(m.session === 'M' ? 'sun' : 'moon')}</span>
         <div class="grow"><b>${esc(fday(m.date))}</b><small class="num">${esc(t('fat'))} ${esc(m.fat || '–')} · ${esc(t('snf'))} ${esc(m.snf || '–')} · ${money(m.rate)}</small></div>
-        <div class="amt"><span class="mpill${m.session === 'E' ? ' e' : ''} num">${qtyf(m.qty)} L · ${esc(sessName(m.session))}</span><small class="num">${money(m.amount)}</small></div></li>`).join('')}</ul>` : empty('milk', t('noEntries'))}</div>`;
+        <div class="amt"><span class="mpill${m.session === 'E' ? ' e' : ''} num">${qtyf(m.qty)} L · ${esc(sessName(m.session))}</span><small class="num">${money(m.amount)}</small></div></li>`).join('')}</ul>` : empty('milk', t('noEntries'))}</div>${moreBtn(ms.length)}`;
   } else if (ui.fTab === 'account') {
     const tot = k => sum(ts.filter(x => k.includes(x.type)), 'amount');
     body = `${secH(t('accountTab'))}<div class="sumboxes"><div class="sumbox"><b class="num">${rs0(advLeft(f.id))}</b><span>${esc(t('advLeft'))}</span></div><div class="sumbox"><b class="num">${rs0(feedLeft(f.id))}</b><span>${esc(t('feedLeft'))}</span></div><div class="sumbox"><b class="num">${rs0(tot(['payment']))}</b><span>${esc(t('paid'))}</span></div></div>
       <div class="toolbar acts"><button class="btn" data-act="addRec" data-kind="product" data-farmer="${f.id}">${ic('truck')}${esc(t('addProduct'))}</button>
         <button class="btn btn-primary" data-act="addRec" data-kind="txn" data-farmer="${f.id}">${ic('plus')}${esc(t('addTxn'))}</button></div>
-      <div class="card flush">${ts.length ? `<ul class="list">${ts.map(x => `<li class="tap" data-act="editRec" data-kind="txn" data-id="${x.id}">
+      <div class="card flush">${ts.length ? `<ul class="list">${ts.slice(0, ui.lim).map(x => `<li class="tap" data-act="editRec" data-kind="txn" data-id="${x.id}">
         <div class="grow"><b>${esc(t('s_' + x.type))}</b><small>${esc(fday(x.date))}${x.note ? ' · ' + esc(x.note) : ''}</small></div>
-        <div class="amt num${x.type === 'bonus' || GIVEN.has(x.type) ? '' : ' neg'}">${x.type === 'bonus' ? '+' : GIVEN.has(x.type) ? '' : '−'}${money(x.amount)}</div>${ic('chevron-right', 'chev')}</li>`).join('')}</ul>` : empty('hand-coins', t('noEntries'))}</div>`;
+        <div class="amt num${x.type === 'bonus' || GIVEN.has(x.type) ? '' : ' neg'}">${x.type === 'bonus' ? '+' : GIVEN.has(x.type) ? '' : '−'}${money(x.amount)}</div>${ic('chevron-right', 'chev')}</li>`).join('')}</ul>` : empty('hand-coins', t('noEntries'))}</div>${moreBtn(ts.length)}`;
   } else if (ui.fTab === 'bills') {
     const rows = []; let p = cyclePeriod();
     for (let i = 0; i < 12; i++) { const b = billFor(f, p[0], p[1]); if (b.pm.length || b.pt.length) rows.push([p, b]); p = cyclePeriod(toDate(addDays(p[0], -1))); }
@@ -921,7 +932,7 @@ function cutRow(kind, b) {
   if (!(left > 0 || done > 0)) return '';
   const cur = db.txns.find(x => x.id === `${DUES[kind][2]}${b.f.id}-${ui.billFrom}`)?.amount ?? '';
   return `<div class="advrow"><span>${ic(kind === 'adv' ? 'hand-coins' : 'package')}${esc(t(kind === 'adv' ? 'advLeft' : 'feedLeft'))}<b class="num">${money(left)}</b></span>
-    <label>${esc(t('cutNow'))}<input class="cut num" data-kind="${kind}" data-cut="${b.f.id}" type="number" inputmode="decimal" min="0" step="1" placeholder="0" value="${esc(cur)}"></label></div>`;
+    <label><span>${esc(t('cutNow'))}</span><input class="cut num" data-kind="${kind}" data-cut="${b.f.id}" type="number" inputmode="decimal" min="0" step="1" placeholder="0" value="${esc(cur)}"></label></div>`;
 }
 
 VIEWS.bills = () => {
@@ -938,8 +949,7 @@ VIEWS.bills = () => {
         <small><span class="num">#${esc(b.f.code)}</span>${esc([b.f.village, t(b.f.type || 'cow')].filter(Boolean).map(x => ' · ' + x).join(''))} · <span class="num">${qtyf(b.litres)} L</span></small></div>${badge}</div>
       <div class="bc-cols"><div><span>${esc(t('totalBill'))}</span><b class="num">${rs0(tot)}</b></div><div><span>${esc(t('paid'))}</span><b class="num pos">${rs0(b.paid)}</b></div>
         <div><span>${esc(t(b.net < 0 ? 'farmerOwes' : 'due'))}</span><b class="num${b.net !== 0 ? ' neg' : ''}">${rs0(Math.abs(b.net))}</b></div></div>
-      <div class="bc-bar"><i style="width:${pct}%"></i></div>
-      <div class="bc-pct"><span class="num">${pct}% ${esc(t('pctPaid'))}</span>${b.net > 0 ? `<span class="num">${100 - pct}% ${esc(t('pctLeft'))}</span>` : `<span class="badge">${ic('circle-check')}${esc(t('fullyPaid'))}</span>`}</div>
+      <div class="bc-barrow"><div class="bc-bar"><i style="width:${pct}%"></i></div><span class="num">${pct}% ${esc(t('pctPaid'))}</span></div>
       ${cutRow('adv', b)}${cutRow('feed', b)}
       <div class="bc-acts${b.net > 0 ? '' : ' one'}">${b.net > 0 ? `<button class="btn btn-primary" data-act="payBill" data-id="${b.f.id}">${esc(t('payRemaining'))}</button>` : ''}<button class="btn" data-act="viewBill" data-id="${b.f.id}">${esc(t('viewBill'))}</button></div></li>`;
   };
@@ -954,11 +964,11 @@ VIEWS.bills = () => {
     <div><span>${esc(t('totalPaid'))}</span><b class="num pos">${rs0(sum(bills, 'paid'))}</b></div>
     <div><span>${esc(t('remainingDue'))}</span><b class="num neg">${rs0(sum(due, 'net'))}</b></div>
     <div><span>${esc(t('farmersPending'))}</span><b class="num">${due.length} / ${bills.length}</b></div></div>
-  <div class="card metrics three">${metric(t('litres'), qtyf(sum(bills, 'litres')) + ' L')}${metric(t('milkAmt'), moneyShort(sum(bills, 'milkAmt')))}${metric(t('cutTotal'), moneyShort(sum(bills, 'cut') + sum(bills, 'fcut')))}</div>
-  <div class="card metrics">${metric(t('advOutTotal'), moneyShort(sum(bills, 'advLeft')))}${metric(t('feedOutTotal'), moneyShort(sum(bills, 'feedLeft')))}</div>
+  <div class="card mstats">${[[t('litres'), qtyf(sum(bills, 'litres')) + ' L'], [t('milkAmt'), moneyShort(sum(bills, 'milkAmt'))], [t('cutTotal'), moneyShort(sum(bills, 'cut') + sum(bills, 'fcut'))],
+    [t('advOutTotal'), moneyShort(sum(bills, 'advLeft'))], [t('feedOutTotal'), moneyShort(sum(bills, 'feedLeft'))]].map(([l, v]) => `<div><span>${esc(l)}</span><b class="num">${v}</b></div>`).join('')}</div>
   ${bills.length ? `<div class="bacts"><button class="btn btn-sm btn-primary" data-act="payAll">${ic('banknote')}${esc(t('payAll'))}</button><button class="btn btn-sm" data-act="waAll">${ic('whatsapp')}${esc(t('sendAll'))}</button><button class="btn btn-sm" data-act="bankCsv">${ic('bank')}${esc(t('bankFile'))}</button><button class="btn btn-sm" data-act="payRegister">${ic('list-checks')}${esc(t('payRegister'))}</button><button class="btn btn-sm" data-act="printAll">${ic('printer')}${esc(t('printAll'))}</button></div>
   <div class="chips solid">${chipBtn('bFilter', 'all', `${t('allFarmers')} ${bills.length}`, ui.bFilter === 'all')}${chipBtn('bFilter', 'due', `${t('duePay')} ${due.length}`, ui.bFilter === 'due')}${chipBtn('bFilter', 'paid', `${t('fullyPaid')} ${bills.length - due.length}`, ui.bFilter === 'paid')}</div>` : ''}
-  <div class="card flush">${shown.length ? `<ul class="list">${shown.map(card).join('')}</ul>` : empty('receipt-text', t(bills.length ? 'noMatch' : 'noBills'))}</div></div>`;
+  <div class="card flush">${shown.length ? `<ul class="list">${shown.slice(0, ui.lim).map(card).join('')}</ul>` : empty('receipt-text', t(bills.length ? 'noMatch' : 'noBills'))}</div>${moreBtn(shown.length)}</div>`;
 };
 function billPresets() {
   const cur = cyclePeriod(), d = new Date();
@@ -1056,7 +1066,7 @@ SUBS.accounts = () => {
     return Object.entries(m).sort((a, b) => a[0].localeCompare(b[0]));
   };
   const F = FORMS[ui.acct];
-  const rows = [...db[F.store]].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 150);
+  const rows = [...db[F.store]].sort((a, b) => b.date.localeCompare(a.date));
   const line = {
     txn: x => [farmerLabel(farmerById(x.farmer)), [t('s_' + x.type), x.note].filter(Boolean).join(' · ')],
     expense: x => [t('cat_' + x.category), x.note],
@@ -1075,11 +1085,11 @@ SUBS.accounts = () => {
     ${ui.acct === 'stock' ? `<button class="btn" data-act="addRec" data-kind="product">${ic('package')}${esc(t('addProduct'))}</button>` : ''}
     ${isPlant ? `<button class="btn${ui.acct === 'ptx' ? ' btn-primary' : ''}" data-act="addRec" data-kind="ptx">${ic('bank')}${esc(t('addPlantTxn'))}</button><button class="btn${ui.acct === 'sale' ? ' btn-primary' : ''}" data-act="addRec" data-kind="sale">${ic('truck')}${esc(t('addSale'))}</button>`
       : `<button class="btn btn-primary" data-act="addRec" data-kind="${ui.acct}">${ic('plus')}${esc(t(F.title))}</button>`}</div>
-  <div class="card flush">${rows.length ? `<ul class="list">${rows.map(x => { const [a, b] = line(x); return `
+  <div class="card flush">${rows.length ? `<ul class="list">${rows.slice(0, ui.lim).map(x => { const [a, b] = line(x); return `
       <li class="tap" data-act="editRec" data-kind="${ui.acct}" data-id="${x.id}">
         <div class="grow"><b>${esc(a)}</b><small>${esc(fday(x.date))}${b ? ' · ' + esc(b) : ''}</small></div>
         <div class="amt num">${money(x.amount)}</div>${ic('chevron-right', 'chev')}</li>`; }).join('')}</ul>`
-      : empty({ txn: 'hand-coins', expense: 'truck', sale: 'truck', ptx: 'bank', loan: 'bank', stock: 'package' }[ui.acct], t('noEntries'))}</div>`;
+      : empty({ txn: 'hand-coins', expense: 'truck', sale: 'truck', ptx: 'bank', loan: 'bank', stock: 'package' }[ui.acct], t('noEntries'))}</div>${moreBtn(rows.length)}`;
 };
 
 SUBS.report = () => {
@@ -1227,11 +1237,11 @@ const demoCard = () => `<div class="card">${hic('users', t('demoTitle'))}<p clas
     ${hasDemo() ? `<button class="btn btn-danger" data-act="demoRemove">${ic('trash-2')}${esc(t('demoRemove'))}</button>` : `<button class="btn" data-act="demoLoad">${ic('users')}${esc(t('demoLoad'))}</button>`}</div>`;
 
 SUBS.history = () => {
-  const rows = db.log.slice(-250).reverse(), tf = new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
-  return `<p class="note">${esc(t('historyNote'))}</p><div class="card flush">${rows.length ? `<ul class="list hist">${rows.map(x => `<li>
+  const rows = db.log.slice(-500).reverse(), tf = new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  return `<p class="note">${esc(t('historyNote'))}</p><div class="card flush">${rows.length ? `<ul class="list hist">${rows.slice(0, ui.lim).map(x => `<li>
     <span class="stat-ic${x.act === 'delete' ? ' bad' : ''}">${ic(x.act === 'delete' ? 'trash-2' : 'pencil')}</span>
     <div class="grow"><b>${esc(t(x.act === 'delete' ? 'deleted' : 'edited'))} · ${esc(t('k_' + x.kind))}</b><small class="wrap">${esc(x.text)}</small>
-      <small>${esc(tf.format(new Date(x.t)))} · ${esc(t(x.who === 'staff' ? 'staff' : 'owner'))}</small></div></li>`).join('')}</ul>` : empty('history', t('noEntries'))}</div>`;
+      <small>${esc(tf.format(new Date(x.t)))} · ${esc(t(x.who === 'staff' ? 'staff' : 'owner'))}</small></div></li>`).join('')}</ul>` : empty('history', t('noEntries'))}</div>${moreBtn(rows.length)}`;
 };
 function lockCard() {
   const c = lockCfg();
@@ -1263,6 +1273,8 @@ SUBS.settings = () => { const s = db.settings; return `<div class="card">${hic('
     <label class="field">${esc(t('qualityBy'))}<select id="sQual"><option value="snf"${s.quality !== 'clr' ? ' selected' : ''}>${esc(t('snf'))}</option><option value="clr"${s.quality === 'clr' ? ' selected' : ''}>${esc(t('clrFull'))}</option></select></label>
     <label class="field">${esc(t('theme'))}<select id="sTheme">${[['auto', 'themeAuto'], ['light', 'themeLight'], ['dark', 'themeDark']].map(([v, l]) => `<option value="${v}"${s.theme === v ? ' selected' : ''}>${esc(t(l))}</option>`).join('')}</select></label>
     <button class="btn btn-primary btn-lg" data-act="saveSettings">${ic('check')}${esc(t('save'))}</button></div>
+    <div class="card">${hic('phone', t('haptics'))}<label class="switchrow"><span><b>${esc(t('hapticsLabel'))}</b><small>${esc(t('hapticsNote'))}</small></span>
+      <input type="checkbox" id="sHaptic" class="switch" role="switch"${hapticsOn() ? ' checked' : ''}></label></div>
     ${btCard()}${lockCard()}<div class="card">${hic('database-backup', t('dataStorage'))}<p class="note">${esc(t('storageUsed'))}: <b class="ink num">${(Store.size() / 1048576).toFixed(2)} MB</b></p><button class="btn btn-danger" data-act="deleteAll">${ic('trash-2')}${esc(t('deleteAll'))}</button></div>`; };
 
 /* ---------- entry form ---------- */
@@ -1395,7 +1407,7 @@ function billView(b, from, to) {
 /* ---------- record forms (farmer, txn, expense, sale) ---------- */
 // field: [key, input type, label key, select options, option label prefix]
 const FORMS = {
-  farmer: { store: 'farmers', title: 'addFarmer', fields: [['photo', 'photo', 'photo'], ['code', 'text', 'code'], ['name', 'text', 'name'], ['phone', 'tel', 'phone'], ['village', 'text', 'village'], ['type', 'select', 'milkType', ['cow', 'buffalo'], ''], ['status', 'select', 'status', ['active', 'inactive'], 'st_'], ['joined', 'date', 'joined'], ['gmail', 'email', 'farmerGmail'], ['upi', 'text', 'upiId'], ['bankName', 'text', 'bankName'], ['bankAcc', 'text', 'bankAcc'], ['ifsc', 'text', 'ifsc'], ['note', 'text', 'note']] },
+  farmer: { store: 'farmers', title: 'addFarmer', fields: [['photo', 'photo', 'photo'], ['name', 'text', 'name'], ['code', 'text', 'code'], ['joined', 'date', 'joined'], ['phone', 'tel', 'phone'], ['village', 'text', 'village'], ['type', 'select', 'milkType', ['cow', 'buffalo'], ''], ['status', 'select', 'status', ['active', 'inactive'], 'st_'], ['gmail', 'email', 'farmerGmail'], ['upi', 'text', 'upiId'], ['bankName', 'text', 'bankName'], ['bankAcc', 'text', 'bankAcc'], ['ifsc', 'text', 'ifsc'], ['note', 'text', 'note']] },
   txn: { store: 'txns', title: 'addTxn', fields: [['date', 'date', 'date'], ['farmer', 'farmer', 'farmer'], ['type', 'select', 'type', ['advance', 'advcut', 'feed', 'feedcut', 'deduction', 'payment', 'bonus'], ''], ['amount', 'number', 'amount'], ['note', 'text', 'note']] },
   expense: { store: 'expenses', title: 'addExpense', fields: [['date', 'date', 'date'], ['category', 'select', 'category', EXP_CATS, 'cat_'], ['amount', 'number', 'amount'], ['note', 'text', 'note']] },
   product: { store: 'txns', title: 'addProduct', fields: [['date', 'date', 'date'], ['farmer', 'farmer', 'farmer'], ['item', 'text', 'item'], ['qty', 'number', 'qty'], ['rate', 'number', 'rate']] },
@@ -1418,11 +1430,17 @@ function openForm(kind, rec = {}) {
     if (ty === 'farmer') return `<label>${esc(t(lab))}<select name="${k}">${farmerOptions(v)}</select></label>`;
     if (ty === 'email') return `<label>${esc(t(lab))}<input name="${k}" type="email" inputmode="email" autocapitalize="none" spellcheck="false" maxlength="120" value="${esc(v)}" placeholder="name@gmail.com"></label>`;
     const extra = ty === 'number' ? ' inputmode="decimal" step="0.01" min="0" placeholder="0.00"' : ty === 'tel' ? ' inputmode="tel" maxlength="15" autocomplete="off"' : ty === 'date' ? ` max="${today()}"` : ' maxlength="80" autocomplete="off"';
-    return `<label>${esc(t(lab))}<input name="${k}" type="${ty}" value="${esc(v)}"${extra}></label>`;
+    return `<label>${esc(t(lab))}<input name="${k}" type="${ty}" value="${esc(v)}"${extra}${k === 'amount' ? ' class="big"' : ''}></label>`;
   };
-  openDlg(sheetHead(esc(t(rec.id ? 'edit' : F.title))) + `<form id="recForm" novalidate>${F.fields.map(field).join('')}
-    <div class="actions end">${rec.id ? `<button type="button" class="btn btn-danger push" data-act="delRec">${ic('trash-2')}${esc(t('delete'))}</button>` : ''}
-      <button type="button" class="btn" data-act="closeDlg">${esc(t('cancel'))}</button><button class="btn btn-primary">${esc(t('save'))}</button></div></form>`);
+  const FULL = new Set(['name', 'note', 'item', 'buyer', 'bankAcc', 'amount']);
+  const isFull = ([k, ty]) => ty === 'photo' || ty === 'farmer' || ty === 'email' || FULL.has(k) || (ty === 'select' && kind !== 'farmer');
+  const cell = fd => `<div class="fc${isFull(fd) ? ' full' : ''}">${field(fd)}</div>`;
+  const EXTRA = kind === 'farmer' ? ['gmail', 'upi', 'bankName', 'bankAcc', 'ifsc', 'note'] : [];
+  const main = F.fields.filter(x => !EXTRA.includes(x[0])), extra = F.fields.filter(x => EXTRA.includes(x[0]));
+  openDlg(sheetHead(esc(t(rec.id ? 'edit' : F.title))) + `<form id="recForm" novalidate><div class="fgrid">${main.map(cell).join('')}</div>
+    ${extra.length ? `<details class="fmore"${extra.some(([k]) => d[k]) ? ' open' : ''}><summary>${ic('chevron-down')}<span>${esc(t('moreDetails'))}</span><small>${esc(t('moreDetailsNote'))}</small></summary><div class="fgrid">${extra.map(cell).join('')}</div></details>` : ''}
+    <div class="bvacts fmacts">${rec.id ? `<button type="button" class="btn btn-danger btn-icon" data-act="delRec" aria-label="${esc(t('delete'))}">${ic('trash-2')}</button>` : ''}
+      <button type="button" class="btn" data-act="closeDlg">${esc(t('cancel'))}</button><button class="btn btn-primary">${ic('check')}${esc(t('save'))}</button></div></form>`);
 }
 function submitForm(form) {
   if (!ui.form) return;
@@ -1462,6 +1480,7 @@ const ACT = {
   page: d => { const p = PAGES.find(x => x[0] === d.v); if (!p) return; ui.tab = 'more'; ui.farmer = ''; ui.editMilk = null; if (p[4]) { ui.sub = 'accounts'; ui.acct = p[4]; } else ui.sub = d.v; render(); window.scrollTo(0, 0); },
   fFilter: d => { ui.fFilter = d.v; render(); },
   bFilter: d => { ui.bFilter = d.v; render(); },
+  showMore: () => { const y = window.scrollY; ui.lim += LIM; render(); window.scrollTo(0, y); },
   homePend: () => $('#pendCard')?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
   billPreset: d => { [ui.billFrom, ui.billTo] = billPresets()[d.v]; render(); },
   day: d => { const n = addDays(ui.date, +d.v); if (n > today()) return; ui.date = n; ui.editMilk = null; render(); },
@@ -1816,6 +1835,7 @@ document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
   e.preventDefault();
+  buzz('tap');
   if (isStaff() && (!STAFF_OK.has(el.dataset.act) || (el.dataset.act === 'tab' && !STAFF_TABS.includes(el.dataset.v)))) return notify(t('ownerOnly'), 'error');
   if (ui.start && !['roleDairy', 'roleFarmer', 'roleBack', 'noAccount', 'startLang', 'authGoogle', 'signIn', 'signUp', 'forgot'].includes(el.dataset.act)) return;
   const fn = ACT[el.dataset.act];
@@ -1843,6 +1863,7 @@ document.addEventListener('change', e => {
   else if (id === 'rFrom' || id === 'rTo') { if (v) { ui[id === 'rFrom' ? 'repFrom' : 'repTo'] = v; render(); } }
   else if (e.target.matches('[data-rate]')) rateExamples();
   else if (e.target.matches('.cut')) setCut(e.target.dataset.kind, e.target.dataset.cut, num(v));
+  else if (id === 'sHaptic') { try { localStorage.setItem(HAPTIC_KEY, e.target.checked ? 'on' : 'off'); } catch { /* private mode */ } notify(t(e.target.checked ? 'hapticsOnMsg' : 'hapticsOffMsg')); }
   else if (id === 'btW') btSet('btWidth', v);
   else if (id === 'btAutoSel') btSet('btAuto', v);
   else if (id === 'restoreFile') restoreFrom(e.target);
@@ -1880,7 +1901,12 @@ async function restoreFrom(input) {
 }
 
 /* ---------- render ---------- */
+let limKey = '';
+const LIM = 25;
+const moreBtn = n => n > ui.lim ? `<button class="btn showmore" data-act="showMore">${ic('chevron-down')}${esc(t('showMore'))} <span class="num">(${n - ui.lim})</span></button>` : '';
 function render() {
+  const lk = [ui.tab, ui.sub, ui.farmer, ui.fTab, ui.acct, ui.fp, ui.bFilter].join('|');
+  if (lk !== limKey || !ui.lim) { limKey = lk; ui.lim = LIM; }
   document.documentElement.lang = db.settings.lang;
   if (ui.start === 'signin' && Sync.signedIn()) { Store.set(ROLE_KEY, 'dairy'); ui.start = ''; }
   document.body.classList.toggle('starting', !!ui.start);
