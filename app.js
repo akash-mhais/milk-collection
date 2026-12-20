@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '10.0.0';
+const APP_VERSION = '10.1.0';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -821,14 +821,15 @@ VIEWS.home = () => {
   const diff = r2(sum(tl, 'qty') - sum(yl, 'qty')), farmersIn = l => new Set(l.map(m => m.farmer)).size;
   const ov = (icon, label, value, note, cls = '', go = '') => `<${go ? 'button' : 'div'} class="ov"${go}>${ic(icon)}<span class="l">${esc(label)}</span><b class="num${String(value).length > 9 ? ' sm' : ''}">${value}</b><small class="${cls}">${esc(note)}</small></${go ? 'button' : 'div'}>`;
   return `${backupNotice()}${signInNotice()}
-  <h2 class="ptitle">${esc(t('todayOverview'))}</h2>
-  <p class="pdate">${ic('calendar-dots')}<b>${esc(t('date'))}</b>· ${esc(fdate(td))}</p>
+  <h2 class="ptitle hh">${esc(t('todayOverview'))}</h2>
+  <p class="pdate hh">${ic('calendar-dots')}<b>${esc(t('date'))}</b>· ${esc(fdate(td))}</p>
   <div class="ovgrid">
     ${ov('droplet', t('totalMilk'), qtyf(sum(tl, 'qty')) + ' L', yl.length ? `${diff >= 0 ? '+' : '−'}${qtyf(Math.abs(diff))} L ${t('vsYesterday')}` : t('today'), yl.length ? (diff >= 0 ? 'up' : 'down') : '')}
     ${ov('users', t('poured'), `${farmersIn(tl)} / ${active}`, t('activeToday'), '', ' data-act="tab" data-v="farmers"')}
     ${staff ? ov('flask', t('avgFat'), avgFat, sessName(sess)) : ov('banknote', t('totalPayableShort'), rs0(sum(due, 'net')), `${due.length} ${t('farmers')}`, '', ' data-act="tab" data-v="bills"')}
     ${ov('calendar', t('thisCycle'), `${fday(cf)} – ${fday(ct)}`, `${qtyf(cycleL)} L`)}
   </div>
+  ${Pub.adsHtml('dairy', 'adm')}
   <div class="dash"><div>
     <section class="shift"><h2>${ic(sess === 'M' ? 'sun' : 'moon')}${esc(t('shiftDetails'))}</h2><small>${esc(sessName(sess))} · ${esc(fday(td))}</small>
       <div class="sboxes"><div class="sbox">${ic('milk')}<div><span>${esc(t('totalMilk'))}</span><b class="num">${qtyf(sum(sl, 'qty'))} L</b></div></div>
@@ -847,6 +848,7 @@ VIEWS.home = () => {
       ${staff ? '' : qaBtn('truck', t('plantAcct'), ' data-act="page" data-v="plant"')}
       ${staff ? '' : qaBtn('chart-column', t('report'), ' data-act="page" data-v="report"')}
     </div>
+    ${Pub.adsHtml('dairy', 'add')}
   </div><div>
     <div class="card" id="pendCard"><div class="card-h"><h2>${esc(t('pending'))} · ${esc(sessName(sess))}</h2><span class="num">${pend.length}</span></div>${pendingHtml(pend, 8)}</div>
     <div class="card"><div class="card-h"><h2>${esc(t('last7'))}</h2></div>${chart(addDays(td, -6), td)}</div>
@@ -2225,6 +2227,8 @@ Store.ready.then(() => {
   if (recovered) notify(t('recovered'), 'error');
   if (lockCfg().owner) showLock();
   Sync.start();
+  Pub.start(() => { const p = Sync.plan(); return { role: 'dairy', uid: Sync.uid() || '', status: p.pending || p.local ? 'trial' : !p.active ? 'expired' : p.inTrial ? 'trial' : 'active' }; },
+    () => { if (ui.tab === 'home' && !ui.start && !$('#dlg').open && !$('#ask').open) render(); });
 });
 if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});

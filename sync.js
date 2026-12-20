@@ -116,6 +116,20 @@ const Sync = (() => {
     signOut();
   }
 
+  /* ---------- profile for the owner's admin panel ----------
+     Dairy name, devices, app version, last active time, counts and the latest history lines.
+     Readable only by this account and by admins (database rules). */
+  const PROF_KEY = 'milk.profSent';
+  async function sendProfile(tok) {
+    const d = device(), plat = window.MilkDesktop ? 'windows' : window.MilkNative ? 'android' : 'web';
+    const prof = { name: db.settings.dairyName || '', email: auth.label || '', ver: APP_VERSION, lang: db.settings.lang, farmers: db.farmers.length, milk: db.milk.length,
+      lastEntry: db.milk.reduce((m, x) => x.date > m ? x.date : m, ''), recent: db.log.slice(-10).map(e => ({ t: e.t, act: e.act, kind: e.kind, text: String(e.text || '').slice(0, 160), who: e.who || '', dev: e.dev || '' })) };
+    const hh = hash({ prof, d: d.name }), last = read(PROF_KEY) || {};
+    if (last.uid === auth.uid && last.h === hh && Date.now() - last.t < 5 * 60000) return;
+    await call(rootUrl('profiles/' + auth.uid, tok), { method: 'PATCH', body: JSON.stringify({ ...prof, plat, dev: d.name, seen: { '.sv': 'timestamp' }, [`devs/${d.id}`]: { name: d.name, plat, ver: APP_VERSION, seen: { '.sv': 'timestamp' } } }) });
+    write(PROF_KEY, { uid: auth.uid, h: hh, t: Date.now() });
+  }
+
   /* ---------- sign in / out ---------- */
   function init() {
     if (!configured()) return;
@@ -365,6 +379,7 @@ const Sync = (() => {
         await publishPortals(tok).catch(e => console.error(e));
         await cloudCopy(tok).catch(e => console.error(e));
       }
+      await sendProfile(tok).catch(e => console.error(e));
       setAuth({ ...auth, last: Date.now() });
       setState('idle');
     } catch (e) {
@@ -438,6 +453,6 @@ const Sync = (() => {
     setInterval(() => { if (!document.hidden && auth) { if (pendingRender && !busyTyping()) render(); run(false); } }, 120000);
   }
 
-  return { plan, redeem, deleteAccount, copies, copy, configured, signedIn, emailIn, emailUp, google, phoneSend, phoneVerify, sendReset, signOut, reset, authMsg, run, touch, start, paint, statusText,
+  return { uid: () => auth && auth.uid, plan, redeem, deleteAccount, copies, copy, configured, signedIn, emailIn, emailUp, google, phoneSend, phoneVerify, sendReset, signOut, reset, authMsg, run, touch, start, paint, statusText,
     phoneOn: () => !!cfg.phone, email: () => auth && auth.label };
 })();

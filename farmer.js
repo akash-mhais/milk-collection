@@ -236,7 +236,7 @@
       return `${off}
         <div class="phead">${avatar(f)}<div class="grow" style="min-width:0"><h2>${esc(t('hello'))}, ${esc(f.name)}</h2><small><span class="num">#${esc(f.code)}</span>${esc([t(f.type || 'cow'), f.village].filter(Boolean).map(x => ' · ' + x).join(''))}</small></div>
           <button class="btn btn-icon" data-act="refresh" aria-label="${esc(t('refresh'))}">${ic('refresh-cw')}</button></div>
-        ${sums}<p class="upd">${ic('clock')}${esc(t('updatedAt'))}: ${esc(upd)}</p>
+        ${sums}${Pub.adsHtml('farmer')}<p class="upd">${ic('clock')}${esc(t('updatedAt'))}: ${esc(upd)}</p>
         ${secH(t('thisCycle'), `<span class="badge line">${esc(fday(cf))} – ${esc(fday(ct))}</span>`)}${tiles(cyc)}
         <div class="card"><div class="card-h"><h2>${esc(t('last14'))}</h2></div>${chart(data.milk || [])}</div>
         ${cycles.length ? `${secH(t('latestBill'), `<button class="linkbtn" data-act="tab" data-v="bills">${esc(t('seeAll'))}</button>`)}<div class="card flush"><ul class="list">${billCard(cycles[0], 0)}</ul></div>` : ''}
@@ -360,5 +360,6 @@
   if (st.mode === 'google' && st.cache) data = st.cache;
   render();
   if (st.mode !== 'google' && st.token && st.pin) load(st.pin);
+  Pub.start(() => ({ role: 'farmer' }), () => { if (data && ui.tab === 'home' && !$('#dlg').open) render(); });
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
