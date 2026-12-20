@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '10.1.1';
+const APP_VERSION = '10.1.2';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -764,7 +764,8 @@ const initials = n => String(n || '?').trim().split(/\s+/).slice(0, 2).map(w => 
 const avatar = f => /^data:image\//.test(f?.photo || '') ? `<img class="avatar" src="${esc(f.photo)}" alt="">`
   : `<span class="avatar${f?.type === 'buffalo' ? ' alt' : ''}" aria-hidden="true">${esc(initials(f?.name))}</span>`;
 const addDays = (s, n) => { const d = toDate(s); d.setDate(d.getDate() + n); return ymd(d); };
-const back = () => `<button class="back more-back" data-act="sub" data-v="">${ic('arrow-left')}${esc(t('more'))}</button>`;
+const back = () => ui.sub === 'plan' ? `<button class="back more-back" data-act="page" data-v="settings">${ic('arrow-left')}${esc(t('settings'))}</button>`
+  : `<button class="back more-back" data-act="sub" data-v="">${ic('arrow-left')}${esc(t('more'))}</button>`;
 const chipBtn = (act, v, label, on) => `<button class="chip${on ? ' on' : ''}" data-act="${act}" data-v="${v}" aria-pressed="${!!on}">${esc(label)}</button>`;
 
 /** Stacked morning/evening bars for each day from `from` to `to` (at most 31 days). */
@@ -1110,8 +1111,10 @@ const PAGES = [
 const ACCT_GROUP = { sale: 'plant', ptx: 'plant', txn: 'faccount', stock: 'feedpage', expense: 'expensepage' };
 /** Which page of PAGES is open (the four account pages all use the "accounts" screen). */
 const pageId = () => ui.tab !== 'more' ? '' : ui.sub === 'accounts' ? ACCT_GROUP[ui.acct] : ui.sub;
+/** Pages listed in the side menu and on More. Plan & activation opens from Settings. */
+const MENU = PAGES.filter(p => p[0] !== 'plan');
 const pageTitle = () => { const p = PAGES.find(x => x[0] === pageId()); return p ? t(p[2]) : ''; };
-const pageBtn = ([id, icon, title, , acct], cls) => `<button class="${cls}${pageId() === id ? ' on' : ''}" data-act="page" data-v="${id}"${pageId() === id ? ' aria-current="page"' : ''}>${cls === 'tile' ? `<span class="stat-ic">${ic(icon)}</span>` : ic(icon)}<span>${esc(t(title))}</span></button>`;
+const pageBtn = ([id, icon, title, , acct], cls) => `<button class="${cls}${pageId() === id || (id === 'settings' && pageId() === 'plan') ? ' on' : ''}" data-act="page" data-v="${id}"${pageId() === id ? ' aria-current="page"' : ''}>${cls === 'tile' ? `<span class="stat-ic">${ic(icon)}</span>` : ic(icon)}<span>${esc(t(title))}</span></button>`;
 const PAGE_DESC = { plant: 'plantDesc', faccount: 'farmerAcctDesc', feedpage: 'feedDesc', expensepage: 'expenseDesc', report: 'reportDesc', bonus: 'bonusDesc', rates: 'ratesDesc', sync: 'syncDesc', backup: 'backupDesc', history: 'historyDesc', plan: 'planDesc', settings: 'settingsDesc' };
 const pageHead = () => { const p = PAGES.find(x => x[0] === pageId()); return p ? `<div class="pghead"><span class="stat-ic">${ic(p[1])}</span><p>${esc(t(PAGE_DESC[p[0]]))}</p></div>` : ''; };
 const hic = (icon, title, extra = '') => `<div class="card-h ich"><h2><span class="hic">${ic(icon)}</span>${esc(title)}</h2>${extra}</div>`;
@@ -1119,8 +1122,8 @@ const SUB_TITLE = { sync: 'sync', accounts: 'accounts', report: 'report', bonus:
 
 VIEWS.more = () => {
   if (SUBS[ui.sub]) return `<div class="narrow">${back()}${pageHead()}${SUBS[ui.sub]()}</div>`;
-  const groups = [...new Set(PAGES.map(p => p[3]))];
-  return `<div class="narrow">${backupNotice()}${groups.map(g => `<h3 class="grp">${esc(t(g))}</h3><div class="tiles">${PAGES.filter(p => p[3] === g).map(p => pageBtn(p, 'tile')).join('')}</div>`).join('')}
+  const groups = [...new Set(MENU.map(p => p[3]))];
+  return `<div class="narrow">${backupNotice()}${groups.map(g => `<h3 class="grp">${esc(t(g))}</h3><div class="tiles">${MENU.filter(p => p[3] === g).map(p => pageBtn(p, 'tile')).join('')}</div>`).join('')}
     <p class="foot">${esc(t('app'))} ${APP_VERSION}</p></div>`;
 };
 
@@ -1384,11 +1387,30 @@ function histListHtml() {
 }
 /* ---------- plan: free trial and activation codes ---------- */
 const inPlayApp = () => !!window.MilkNative;   // Play Store rules: the Android app never talks about paying outside Google Play
+/** Settings card: plan status and the way to Plan & activation. */
+function planCard() {
+  const p = Sync.plan();
+  const line = p.pending ? t('checking') : !p.active ? t('planEnded') : `${t(p.inTrial ? 'planTrial' : 'planActive')} · ${p.daysLeft} ${t('daysWord')}`;
+  return `<button class="card plan-link${p.active || p.pending ? '' : ' off'}" data-act="page" data-v="plan"><span class="stat-ic">${ic('key')}</span>
+    <span class="grow"><b>${esc(t('plan'))}</b><small>${esc(line)}</small></span>${ic('chevron-right')}</button>`;
+}
+const PLAN_NAG = 'milk.planNag';
+/** In the last 7 days of the trial or plan (or once it has ended): a pop-up on the home screen, at most once a day. */
+function planNag() {
+  const p = Sync.plan();
+  if (p.pending || isStaff() || ui.start || ui.tab !== 'home' || (p.active && p.daysLeft > 7)) return;
+  if ($('#dlg').open || $('#ask').open || document.querySelector('#pubDlg[open]')) return;
+  const today = new Date().toDateString();
+  if (localStorage.getItem(PLAN_NAG) === today) return;
+  localStorage.setItem(PLAN_NAG, today);
+  const title = !p.active ? t('planEnded') : `${t(p.inTrial ? 'trialEndsIn' : 'planEndsIn')} ${p.daysLeft} ${t('daysWord')}`;
+  ask({ title, text: t(p.active ? 'planRemind' : 'viewOnlyNote'), ok: t('enterCode') }).then(go => { if (go) ACT.page({ v: 'plan' }); });
+}
 function planBanner() {
   const p = Sync.plan();
   if (p.pending || isStaff()) return '';
   if (!p.active) return `<div class="notice plan-end">${ic('lock')}<span>${esc(t('viewOnlyNote'))}</span><button class="btn btn-sm" data-act="page" data-v="plan">${esc(t('enterCode'))}</button></div>`;
-  if (p.daysLeft <= 3) return `<div class="notice">${ic('clock')}<span>${esc(t(p.inTrial ? 'trialEndsIn' : 'planEndsIn'))} ${p.daysLeft} ${esc(t('daysWord'))}</span><button class="btn btn-sm" data-act="page" data-v="plan">${esc(t('enterCode'))}</button></div>`;
+  if (p.daysLeft <= 7 && ui.tab === 'home') return `<div class="notice">${ic('clock')}<span>${esc(t(p.inTrial ? 'trialEndsIn' : 'planEndsIn'))} ${p.daysLeft} ${esc(t('daysWord'))}</span><button class="btn btn-sm" data-act="page" data-v="plan">${esc(t('enterCode'))}</button></div>`;
   return '';
 }
 SUBS.plan = () => {
@@ -1432,7 +1454,7 @@ SUBS.backup = () => `<div class="card">${hic('database-backup', t('backup'))}
   <div class="card">${hic('history', t('savedCopies'))}<p class="note">${esc(t('savedCopiesNote'))}</p>
     <button class="btn" data-act="copies">${ic('calendar-dots')}${esc(t('showCopies'))}</button></div>${demoCard()}`;
 
-SUBS.settings = () => { const s = db.settings; return `<div class="card">${hic('storefront', t('dairyDetails'))}
+SUBS.settings = () => { const s = db.settings; return `${isStaff() ? '' : planCard()}<div class="card">${hic('storefront', t('dairyDetails'))}
     <div class="lab"><span>${esc(t('dairyLogo'))}</span><div class="photo-row"><span class="logo big pic">${brandMark()}</span>
       <button type="button" class="btn btn-sm" data-act="logoPick">${ic('upload')}${esc(t(hasLogo() ? 'changeLogo' : 'addLogo'))}</button>
       ${hasLogo() ? `<button type="button" class="btn btn-sm btn-danger" data-act="logoClear" aria-label="${esc(t('removePhoto'))}">${ic('trash-2')}</button>` : ''}</div></div>
@@ -2212,8 +2234,9 @@ function render() {
   $('#sub').textContent = fdate(today());
   $('#nav').innerHTML = `<div class="brand"><span class="logo pic">${brandMark()}</span><b>${esc(name)}</b></div>` +
     TABS.filter(([k]) => !isStaff() || STAFF_TABS.includes(k)).map(([k, icon]) => `<button data-act="tab" data-v="${k}" class="t-${k}${ui.tab === k && !(k === 'more' && pageId()) ? ' on' : ''}"${ui.tab === k ? ' aria-current="page"' : ''}>${ic(icon)}<span>${esc(t(k))}</span></button>`).join('') +
-    (isStaff() ? '' : [...new Set(PAGES.map(p => p[3]))].map(g => `<div class="side grp">${esc(t(g))}</div>` + PAGES.filter(p => p[3] === g).map(p => pageBtn(p, 'side')).join('')).join(''));
+    (isStaff() ? '' : [...new Set(MENU.map(p => p[3]))].map(g => `<div class="side grp">${esc(t(g))}</div>` + MENU.filter(p => p[3] === g).map(p => pageBtn(p, 'side')).join('')).join(''));
   $('#view').innerHTML = (ui.tab === 'more' && ui.sub === 'plan' ? '' : planBanner()) + VIEWS[ui.tab]();
+  if (ui.tab === 'home') { clearTimeout(planNag.t); planNag.t = setTimeout(planNag, 1500); }
   if (ui.tab === 'entry' && $('#eCode')) { updateEntry(); kpMark(); if (!$('#dlg').open && matchMedia('(pointer:fine)').matches) $('#eCode').focus(); }
   if (ui.tab === 'more' && ui.sub === 'rates') rateExamples();
 }

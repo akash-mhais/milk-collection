@@ -1172,6 +1172,11 @@ dialog #toast{position:fixed}
 /* icon badges always keep their icon in the middle, whatever card they sit in */
 .stat-ic.stat-ic,.hic.hic{display:grid;place-items:center}
 .stat-ic>.ic,.hic>.ic{margin:0}
+.plan-link{display:flex;align-items:center;gap:12px;width:100%;text-align:left;font:inherit;color:var(--ink);cursor:pointer}
+.plan-link b{display:block;font:700 16px var(--fh)}
+.plan-link small{display:block;color:var(--muted);font-size:13.5px}
+.plan-link.off .stat-ic{background:var(--warn-soft);color:var(--warn)}
+.plan-link>.ic{color:var(--muted)}
 /* ---------- phones: everything fits the screen ---------- */
 .start .btn,.start-card .btn{max-width:100%;white-space:normal;height:auto;min-height:52px;padding-top:10px;padding-bottom:10px;line-height:1.25;text-align:center}
 .start-card{min-width:0;max-width:100%}
