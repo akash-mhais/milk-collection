@@ -3,7 +3,24 @@
     "dairies": {
       "$uid": {
         ".read": "auth != null && auth.uid === $uid",
-        ".write": "auth != null && auth.uid === $uid"
+        ".write": "auth != null && auth.uid === $uid && (!newData.exists() || (root.child('subs/' + $uid + '/until').isNumber() && root.child('subs/' + $uid + '/until').val() > now) || (root.child('subs/' + $uid + '/trial').isNumber() && root.child('subs/' + $uid + '/trial').val() + 604800000 > now))"
+      }
+    },
+    "subs": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        "trial": { ".write": "auth != null && auth.uid === $uid && !data.exists() && newData.val() === now" },
+        "ping": { ".write": "auth != null && auth.uid === $uid && newData.val() === now" },
+        "last": { ".write": "auth != null && auth.uid === $uid && newData.isString() && !root.child('coupons/' + newData.val() + '/usedBy').exists() && newData.parent().parent().parent().child('coupons/' + newData.val() + '/usedBy').val() === auth.uid" },
+        "codes": { "$code": { ".write": "auth != null && auth.uid === $uid && !data.exists() && newData.isNumber() && newData.parent().parent().child('last').val() === $code" } },
+        "until": { ".write": "auth != null && auth.uid === $uid && newData.isNumber() && newData.parent().child('last').isString() && !root.child('coupons/' + newData.parent().child('last').val() + '/usedBy').exists() && root.child('coupons/' + newData.parent().child('last').val() + '/ms').isNumber() && (newData.val() <= now + root.child('coupons/' + newData.parent().child('last').val() + '/ms').val() || (data.isNumber() && newData.val() <= data.val() + root.child('coupons/' + newData.parent().child('last').val() + '/ms').val()) || (root.child('subs/' + $uid + '/trial').isNumber() && newData.val() <= root.child('subs/' + $uid + '/trial').val() + 604800000 + root.child('coupons/' + newData.parent().child('last').val() + '/ms').val()))" }
+      }
+    },
+    "coupons": {
+      "$code": {
+        ".read": "auth != null",
+        "usedBy": { ".write": "auth != null && !data.exists() && newData.val() === auth.uid && root.child('coupons/' + $code + '/ms').isNumber()" },
+        "usedAt": { ".write": "auth != null && !data.exists() && newData.val() === now && newData.parent().child('usedBy').val() === auth.uid" }
       }
     },
     "portal": {

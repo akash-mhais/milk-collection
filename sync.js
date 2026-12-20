@@ -60,6 +60,62 @@ const Sync = (() => {
   }
   const dbUrl = (path, tok) => `${cfg.databaseURL.replace(/\/$/, '')}/dairies/${auth.uid}${path}.json?${cfg.dbQuery || ''}auth=${encodeURIComponent(tok)}`;
 
+  /* ---------- plan: 7-day free trial, then time added by activation codes ----------
+     Kept in the cloud at subs/<uid> and checked there by the database rules: the trial start is the server's
+     time and can be set only once, and a code can be used only once, by one account. An account whose time has
+     run out can still read everything, but the cloud refuses changes until a code is entered. */
+  const PLAN_KEY = 'milk.plan', LTRIAL_KEY = 'milk.trialLocal', TRIAL = 7 * 864e5;
+  const rootUrl = (path, tok) => `${cfg.databaseURL.replace(/\/$/, '')}/${path}.json?${cfg.dbQuery || ''}auth=${encodeURIComponent(tok)}`;
+  const TS = JSON.stringify({ '.sv': 'timestamp' });
+  async function planLoad(tok) {
+    let p = await call(rootUrl('subs/' + auth.uid, tok)) || {};
+    if (!p.trial) { await call(rootUrl(`subs/${auth.uid}/trial`, tok), { method: 'PUT', body: TS }); p = await call(rootUrl('subs/' + auth.uid, tok)) || {}; }
+    write(PLAN_KEY, { uid: auth.uid, trial: +p.trial || 0, until: +p.until || 0, codes: p.codes || {} });
+  }
+  /** { local, pending, trial, until, end, active, inTrial, daysLeft } */
+  function plan() {
+    let p;
+    if (!auth) {
+      let t0 = +Store.get(LTRIAL_KEY) || 0;
+      if (!t0) { t0 = Date.now(); Store.set(LTRIAL_KEY, String(t0)); }
+      p = { local: true, trial: t0, until: 0 };
+    } else {
+      p = read(PLAN_KEY);
+      if (!p || p.uid !== auth.uid) return { pending: true, active: true };   // not checked yet: allowed until the first sync
+    }
+    const tEnd = p.trial + TRIAL, end = Math.max(tEnd, p.until || 0), now = Date.now();
+    return { ...p, end, active: now < end, inTrial: now < tEnd && !(p.until > now), daysLeft: Math.max(0, Math.ceil((end - now) / 864e5)) };
+  }
+  async function redeem(raw) {
+    const code = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!/^[A-Z0-9]{8,24}$/.test(code)) throw { code: 'bad' };
+    const tok = await token();
+    const cp = await call(rootUrl('coupons/' + code, tok));
+    if (!cp || !cp.ms) throw { code: 'bad' };
+    if (cp.usedBy) throw { code: 'used' };
+    await planLoad(tok);
+    await call(rootUrl(`subs/${auth.uid}/ping`, tok), { method: 'PUT', body: TS });
+    const now = +await call(rootUrl(`subs/${auth.uid}/ping`, tok)), p = read(PLAN_KEY);
+    const until = Math.max(now, p.until || 0, p.trial + TRIAL) + cp.ms;
+    await call(rootUrl('', tok), { method: 'PATCH', body: JSON.stringify({
+      [`coupons/${code}/usedBy`]: auth.uid, [`coupons/${code}/usedAt`]: { '.sv': 'timestamp' },
+      [`subs/${auth.uid}/last`]: code, [`subs/${auth.uid}/codes/${code}`]: cp.m || 0, [`subs/${auth.uid}/until`]: until }) });
+    await planLoad(tok);
+    touch();
+    return until;
+  }
+  /** Delete this account and its cloud register (Play Store rule). The plan record is kept so a trial is not given twice. */
+  async function deleteAccount() {
+    const tok = await token(), uid = auth.uid;
+    const sent = read(PORTAL_KEY) || {};   // farmers' read-only copies published by this dairy
+    for (const id in sent) await call((id.startsWith('g:') ? fportalUrl : portalUrl)(sent[id].path, tok), { method: 'DELETE' }).catch(() => {});
+    write(PORTAL_KEY, null);
+    await call(rootUrl('dairies/' + uid, tok), { method: 'DELETE' });
+    await user.delete();          // may ask for a fresh sign-in: auth/requires-recent-login
+    write(BASE_KEY, null); write(PLAN_KEY, null); Store.remove(LAST_UID_KEY);
+    signOut();
+  }
+
   /* ---------- sign in / out ---------- */
   function init() {
     if (!configured()) return;
@@ -184,6 +240,8 @@ const Sync = (() => {
     running = true; setState('syncing');
     try {
       const tok = await token();
+      await planLoad(tok).catch(e => console.error(e));
+      const canWrite = plan().active;
       // What this phone last synced is remembered per account, even across sign-out, so that signing back in
       // still knows which records were deleted elsewhere. A different account starts from nothing.
       let base = read(BASE_KEY) || {};
@@ -280,7 +338,14 @@ const Sync = (() => {
 
       if (changed) { persist(); markSettings(); showChanges(); }
       // ----- data applied; now upload this phone's changes -----
-      const entries = Object.entries(patch);
+      const entries = canWrite ? Object.entries(patch) : [];
+      if (!canWrite && Object.keys(patch).length) {   // plan ended: keep this phone's changes and send them after activation
+        for (const [c, id] of undo) {
+          if (c === 'settings') { if (base.settings === undefined) delete nb.settings; else nb.settings = base.settings; }
+          else if (base[c] && base[c][id] !== undefined) nb[c][id] = base[c][id]; else delete nb[c][id];
+        }
+        nb.logUp = base.logUp || [];
+      }
       try {
         for (let i = 0; i < entries.length; i += CHUNK) {
           await call(dbUrl('', tok), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.fromEntries(entries.slice(i, i + CHUNK))) });
@@ -296,8 +361,10 @@ const Sync = (() => {
         throw e;
       }
       write(BASE_KEY, nb);
-      await publishPortals(tok).catch(e => console.error(e));
-      await cloudCopy(tok).catch(e => console.error(e));
+      if (canWrite) {
+        await publishPortals(tok).catch(e => console.error(e));
+        await cloudCopy(tok).catch(e => console.error(e));
+      }
       setAuth({ ...auth, last: Date.now() });
       setState('idle');
     } catch (e) {
@@ -371,6 +438,6 @@ const Sync = (() => {
     setInterval(() => { if (!document.hidden && auth) { if (pendingRender && !busyTyping()) render(); run(false); } }, 120000);
   }
 
-  return { copies, copy, configured, signedIn, emailIn, emailUp, google, phoneSend, phoneVerify, sendReset, signOut, reset, authMsg, run, touch, start, paint, statusText,
+  return { plan, redeem, deleteAccount, copies, copy, configured, signedIn, emailIn, emailUp, google, phoneSend, phoneVerify, sendReset, signOut, reset, authMsg, run, touch, start, paint, statusText,
     phoneOn: () => !!cfg.phone, email: () => auth && auth.label };
 })();

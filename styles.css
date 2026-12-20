@@ -1130,6 +1130,20 @@ dialog #toast{position:fixed}
 .bvcuts .note{margin:0 0 4px}
 .bvcuts .advrow{margin:0}
 
+/* plan and activation code */
+.plan-card .plan-top{display:flex;align-items:center;gap:12px}
+.plan-card .plan-top b{display:block;font-size:17px}
+.plan-card .plan-top small{display:block;color:var(--muted);font-size:13px;margin-top:2px}
+.plan-card .note{margin:12px 0 0}
+.plan-card.off .stat-ic{background:var(--warn-soft);color:var(--warn)}
+.code-row{display:flex;gap:8px;align-items:stretch}
+.code-row input{flex:1;min-width:0;text-transform:uppercase;letter-spacing:.06em;font-family:inherit}
+.code-row .btn{flex:none}
+.notice.plan-end{background:var(--bad-soft,var(--warn-soft));color:var(--bad,var(--warn))}
+.notice .btn{margin-left:auto;flex:none}
+.legal{margin-top:10px;font-size:12.5px}
+.legal a{color:var(--brand,inherit);font-weight:600}
+
 /* ---------- phones: everything fits the screen ---------- */
 .start .btn,.start-card .btn{max-width:100%;white-space:normal;height:auto;min-height:52px;padding-top:10px;padding-bottom:10px;line-height:1.25;text-align:center}
 .start-card{min-width:0;max-width:100%}

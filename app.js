@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '9.9.1';
+const APP_VERSION = '10.0.0';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -50,7 +50,7 @@ let recovered = false;
 function loadDb() {
   const read = k => { try { const raw = Store.get(k); return raw ? normalize(JSON.parse(raw)) : null; } catch (e) { console.error(e); return null; } };
   const main = read(KEY);
-  if (main) { db = main; promoteRates(); if (migrateAdvances()) persist(); return; }
+  if (main) { db = main; promoteRates(); if (migrateAdvances()) persist(); lastSaved = JSON.stringify(db); return; }
   const snap = read(SNAP_KEY);           // main copy missing or unreadable: fall back to the daily snapshot
   if (snap) { db = snap; recovered = true; }
   migrateAdvances();                     // a new, empty register simply gets marked as using the current model
@@ -62,9 +62,21 @@ function persist() {
     if (prev) { Store.set(SNAP_KEY, prev); keepCopy('day'); }
     Store.set(SNAP_DATE_KEY, today());
   }
-  return Store.set(KEY, JSON.stringify(db));
+  lastSaved = JSON.stringify(db);
+  return Store.set(KEY, lastSaved);
 }
-const save = () => { logSettings(); persist(); render(); Sync.touch(); };
+let lastSaved = '';
+// Theme, language and the backup date may change on a view-only register; nothing else may.
+const sansLocal = o => JSON.stringify({ ...o, settings: { ...o.settings, theme: undefined, lang: undefined, lastBackup: undefined } });
+const save = () => {
+  if (!Sync.plan().active && lastSaved && sansLocal(JSON.parse(lastSaved)) !== sansLocal(db)) return planBlocked();
+  logSettings(); persist(); render(); Sync.touch();
+};
+/** A change was tried after the plan ended: put the register back as saved and say how to continue. */
+function planBlocked() {
+  loadDb(); markSettings(); closeDlg(); ui.editMilk = null; render();
+  ask({ title: t('viewOnly'), text: t('viewOnlyNote'), ok: t('enterCode') }).then(go => { if (go) { ui.tab = 'more'; ui.sub = 'plan'; render(); } });
+}
 
 /* ---------- saved copies: never lose the register ----------
    Kept on this device (compressed): one per day for 7 days, plus the 3 latest taken before a restore and before
@@ -363,6 +375,7 @@ function startHtml() {
         <button class="btn btn-primary btn-lg" data-act="signIn">${esc(t('signIn'))}</button>
         <div class="actions fill"><button type="button" class="btn" data-act="signUp">${esc(t('createAccount'))}</button><button type="button" class="btn" data-act="forgot">${esc(t('forgot'))}</button></div></form></details>
     <p class="note center">${esc(t('sameMethod'))}</p>
+    <p class="note center legal">${esc(t('agreeNote'))} <a href="privacy.html">${esc(t('privacy'))}</a></p>
     <div class="start-links"><button class="linkbtn" data-act="noAccount">${esc(t('noAccount'))}</button><button class="linkbtn" data-act="roleBack">${ic('arrow-left')}${esc(t('back'))}</button></div>
     ${trust}</div></div>`;
 }
@@ -1090,14 +1103,14 @@ const SUBS = {};
 const PAGES = [
   ['plant', 'truck', 'plantAcct', 'gDairy', 'sale'], ['faccount', 'hand-coins', 'farmerAcct', 'gDairy', 'txn'], ['feedpage', 'package', 'feedStock', 'gDairy', 'stock'], ['expensepage', 'wallet', 'expenses', 'gDairy', 'expense'],
   ['report', 'chart-column', 'report', 'gReports'], ['bonus', 'banknote', 'bonus', 'gReports'], ['rates', 'sliders-horizontal', 'rateChart', 'gReports'],
-  ['sync', 'cloud', 'sync', 'gApp'], ['backup', 'database-backup', 'backup', 'gApp'], ['history', 'history', 'history', 'gApp'], ['settings', 'settings', 'settings', 'gApp']
+  ['sync', 'cloud', 'sync', 'gApp'], ['backup', 'database-backup', 'backup', 'gApp'], ['history', 'history', 'history', 'gApp'], ['plan', 'key', 'plan', 'gApp'], ['settings', 'settings', 'settings', 'gApp']
 ];
 const ACCT_GROUP = { sale: 'plant', ptx: 'plant', txn: 'faccount', stock: 'feedpage', expense: 'expensepage' };
 /** Which page of PAGES is open (the four account pages all use the "accounts" screen). */
 const pageId = () => ui.tab !== 'more' ? '' : ui.sub === 'accounts' ? ACCT_GROUP[ui.acct] : ui.sub;
 const pageTitle = () => { const p = PAGES.find(x => x[0] === pageId()); return p ? t(p[2]) : ''; };
 const pageBtn = ([id, icon, title, , acct], cls) => `<button class="${cls}${pageId() === id ? ' on' : ''}" data-act="page" data-v="${id}"${pageId() === id ? ' aria-current="page"' : ''}>${cls === 'tile' ? `<span class="stat-ic">${ic(icon)}</span>` : ic(icon)}<span>${esc(t(title))}</span></button>`;
-const PAGE_DESC = { plant: 'plantDesc', faccount: 'farmerAcctDesc', feedpage: 'feedDesc', expensepage: 'expenseDesc', report: 'reportDesc', bonus: 'bonusDesc', rates: 'ratesDesc', sync: 'syncDesc', backup: 'backupDesc', history: 'historyDesc', settings: 'settingsDesc' };
+const PAGE_DESC = { plant: 'plantDesc', faccount: 'farmerAcctDesc', feedpage: 'feedDesc', expensepage: 'expenseDesc', report: 'reportDesc', bonus: 'bonusDesc', rates: 'ratesDesc', sync: 'syncDesc', backup: 'backupDesc', history: 'historyDesc', plan: 'planDesc', settings: 'settingsDesc' };
 const pageHead = () => { const p = PAGES.find(x => x[0] === pageId()); return p ? `<div class="pghead"><span class="stat-ic">${ic(p[1])}</span><p>${esc(t(PAGE_DESC[p[0]]))}</p></div>` : ''; };
 const hic = (icon, title, extra = '') => `<div class="card-h ich"><h2><span class="hic">${ic(icon)}</span>${esc(title)}</h2>${extra}</div>`;
 const SUB_TITLE = { sync: 'sync', accounts: 'accounts', report: 'report', bonus: 'bonus', rates: 'rateChart', backup: 'backup', history: 'history', settings: 'settings' };
@@ -1367,6 +1380,29 @@ function histListHtml() {
   }
   return html + '</ul></div>' + moreBtn(rows.length);
 }
+/* ---------- plan: free trial and activation codes ---------- */
+const inPlayApp = () => !!window.MilkNative;   // Play Store rules: the Android app never talks about paying outside Google Play
+function planBanner() {
+  const p = Sync.plan();
+  if (p.pending || isStaff()) return '';
+  if (!p.active) return `<div class="notice plan-end">${ic('lock')}<span>${esc(t('viewOnlyNote'))}</span><button class="btn btn-sm" data-act="page" data-v="plan">${esc(t('enterCode'))}</button></div>`;
+  if (p.daysLeft <= 3) return `<div class="notice">${ic('clock')}<span>${esc(t(p.inTrial ? 'trialEndsIn' : 'planEndsIn'))} ${p.daysLeft} ${esc(t('daysWord'))}</span><button class="btn btn-sm" data-act="page" data-v="plan">${esc(t('enterCode'))}</button></div>`;
+  return '';
+}
+SUBS.plan = () => {
+  const p = Sync.plan(), df = new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short', year: 'numeric' });
+  const head = p.pending ? [t('checking'), '', 'clock'] : !p.active ? [t('planEnded'), t('viewOnlyNote'), 'lock']
+    : p.inTrial ? [t('planTrial'), `${p.daysLeft} ${t('trialDaysLeft')} · ${t('till')} ${df.format(new Date(p.end))}`, 'clock']
+    : [t('planActive'), `${t('activeTill')} ${df.format(new Date(p.end))} · ${p.daysLeft} ${t('daysWord')}`, 'circle-check'];
+  const codes = Object.keys(p.codes || {});
+  return `<div class="card plan-card${p.active ? '' : ' off'}"><div class="plan-top"><span class="stat-ic">${ic(head[2])}</span><div class="grow"><b>${esc(head[0])}</b><small>${esc(head[1])}</small></div></div>
+      ${!inPlayApp() ? `<p class="note">${esc(t('planPrice'))}</p>` : ''}</div>
+    <div class="card">${hic('key', t('enterCode'))}
+      ${Sync.signedIn() ? `<p class="note">${esc(t('codeNote'))}</p>
+        <div class="code-row"><input id="planCode" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="30" placeholder="MD00-XXXX-XXXX" aria-label="${esc(t('enterCode'))}"><button class="btn btn-primary" data-act="planActivate">${esc(t('activate'))}</button></div>`
+      : `<p class="note">${esc(t('codeSignIn'))}</p><button class="btn btn-primary" data-act="page" data-v="sync">${ic('cloud')}${esc(t('signIn'))}</button>`}
+      ${codes.length ? `<p class="note">${esc(t('codesUsed'))}: <span class="num">${codes.map(c => esc(c.replace(/^(.{4})(.{4})(.*)$/, '$1-$2-$3'))).join(', ')}</span></p>` : ''}</div>`;
+};
 SUBS.history = () => {
   const chip = (k, l) => `<button class="chip${(ui.hf || 'all') === k ? ' on' : ''}" data-act="hFilter" data-v="${k}">${esc(t(l))}</button>`;
   const n = db.log.filter(x => x.act === 'delete' && Date.now() - x.t < 7 * 864e5).length;
@@ -1412,7 +1448,9 @@ SUBS.settings = () => { const s = db.settings; return `<div class="card">${hic('
     <button class="btn btn-primary btn-lg" data-act="saveSettings">${ic('check')}${esc(t('save'))}</button></div>
     <div class="card">${hic('phone', t('haptics'))}<label class="switchrow"><span><b>${esc(t('hapticsLabel'))}</b><small>${esc(t('hapticsNote'))}</small></span>
       <input type="checkbox" id="sHaptic" class="switch" role="switch"${hapticsOn() ? ' checked' : ''}></label></div>
-    ${btCard()}${lockCard()}<div class="card">${hic('database-backup', t('dataStorage'))}<p class="note">${esc(t('storageUsed'))}: <b class="ink num">${(Store.size() / 1048576).toFixed(2)} MB</b></p><button class="btn btn-danger" data-act="deleteAll">${ic('trash-2')}${esc(t('deleteAll'))}</button></div>`; };
+    ${btCard()}${lockCard()}<div class="card">${hic('database-backup', t('dataStorage'))}<p class="note">${esc(t('storageUsed'))}: <b class="ink num">${(Store.size() / 1048576).toFixed(2)} MB</b></p><button class="btn btn-danger" data-act="deleteAll">${ic('trash-2')}${esc(t('deleteAll'))}</button></div>
+    <div class="card">${hic('lock', t('privacyAcct'))}<div class="actions"><a class="btn" href="privacy.html">${ic('info')}${esc(t('privacy'))}</a>
+      ${Sync.signedIn() ? `<button class="btn btn-danger" data-act="deleteAccount">${ic('trash-2')}${esc(t('deleteAccount'))}</button>` : ''}</div></div>`; };
 
 /* ---------- entry form ---------- */
 function entryVals() {
@@ -1814,6 +1852,28 @@ const ACT = {
   },
   restore: () => $('#restoreFile').click(),
   hFilter: d => { ui.hf = d.v; render(); },
+  planActivate: async (d, el) => {
+    const v = $('#planCode').value;
+    if (!v.trim()) return $('#planCode').focus();
+    el.disabled = true;
+    try {
+      const until = await Sync.redeem(v);
+      render(); notify(`${t('codeDone')} ${fdate(ymd(new Date(until)))}`, 'ok');
+    } catch (e) {
+      console.error(e); el.disabled = false;
+      notify(t(e && e.code === 'used' ? 'codeTaken' : e && e.code === 'bad' ? 'codeBad' : e instanceof TypeError || !navigator.onLine ? 'syncOffline' : 'errorGeneric'), 'error');
+    }
+  },
+  deleteAccount: async () => {
+    if (!await ask({ title: t('deleteAccount'), text: t('deleteAccountNote'), ok: t('deleteAccount'), danger: true, require: 'DELETE' })) return;
+    await keepCopy('deleteAll');
+    try { await Sync.deleteAccount(); logChange('settings', 'system', t('deleteAccount')); persist(); render(); notify(t('deleteAccountDone'), 'ok'); }
+    catch (e) {
+      console.error(e);
+      if (e && e.code === 'auth/requires-recent-login') { Sync.signOut(); render(); notify(t('reLogin'), 'error'); }
+      else notify(t(e instanceof TypeError || !navigator.onLine ? 'syncOffline' : 'errorGeneric'), 'error');
+    }
+  },
   hStaff: () => { ui.hStaff = !ui.hStaff; render(); },
   histUndo: async d => {
     const e = db.log.find(x => x.id === d.id); if (!e || !canUndo(e)) return;
@@ -2151,7 +2211,7 @@ function render() {
   $('#nav').innerHTML = `<div class="brand"><span class="logo pic">${brandMark()}</span><b>${esc(name)}</b></div>` +
     TABS.filter(([k]) => !isStaff() || STAFF_TABS.includes(k)).map(([k, icon]) => `<button data-act="tab" data-v="${k}" class="t-${k}${ui.tab === k && !(k === 'more' && pageId()) ? ' on' : ''}"${ui.tab === k ? ' aria-current="page"' : ''}>${ic(icon)}<span>${esc(t(k))}</span></button>`).join('') +
     (isStaff() ? '' : [...new Set(PAGES.map(p => p[3]))].map(g => `<div class="side grp">${esc(t(g))}</div>` + PAGES.filter(p => p[3] === g).map(p => pageBtn(p, 'side')).join('')).join(''));
-  $('#view').innerHTML = VIEWS[ui.tab]();
+  $('#view').innerHTML = (ui.tab === 'more' && ui.sub === 'plan' ? '' : planBanner()) + VIEWS[ui.tab]();
   if (ui.tab === 'entry' && $('#eCode')) { updateEntry(); kpMark(); if (!$('#dlg').open && matchMedia('(pointer:fine)').matches) $('#eCode').focus(); }
   if (ui.tab === 'more' && ui.sub === 'rates') rateExamples();
 }
