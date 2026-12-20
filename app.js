@@ -1352,7 +1352,7 @@ function loadDemo() {
     .forEach(([category, amount, note, back], i) => db.expenses.push({ id: 'demo-e' + i, date: addDays(td, -back), category, amount, note }));
   for (let d = 34; d >= 1; d--) {
     const date = addDays(td, -d), qty = r2(sum(milk.filter(m => m.date === date), 'qty') * 0.97), rate = 44;
-    db.sales.push({ id: 'demo-s' + d, date, buyer: 'Katraj Dairy', qty, rate, amount: r2(qty * rate), note: '' });
+    db.sales.push({ id: 'demo-s' + d, date, buyer: 'Shivneri Milk Plant', qty, rate, amount: r2(qty * rate), note: '' });
   }
 }
 function removeDemo() {
