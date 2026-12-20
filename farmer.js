@@ -45,10 +45,10 @@
   const nativeGoogle = () => new Promise((res, rej) => {
     window.milkGoogleToken = tok => fa.signInWithCredential(firebase.auth.GoogleAuthProvider.credential(tok)).then(res, rej);
     window.milkGoogleError = code => rej({ code: code === 'cancel' ? 'auth/popup-closed-by-user' : 'auth/native-' + code });
-    window.MilkNative.googleSignIn();
+    (window.MilkNative || window.MilkDesktop).googleSignIn();
   });
   async function googleIn() {
-    if (window.MilkNative) { try { await nativeGoogle(); } catch (e) { if (!/popup-closed/.test(e.code || '')) { ui.err = 'authFail'; render(); } } return; }
+    if (window.MilkNative || window.MilkDesktop) { try { await nativeGoogle(); } catch (e) { if (!/popup-closed/.test(e.code || '')) { ui.err = 'authFail'; render(); } } return; }
     const p = new firebase.auth.GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' });
     if (standalone()) return fa.signInWithRedirect(p);
     try { await fa.signInWithPopup(p); }

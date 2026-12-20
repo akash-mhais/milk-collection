@@ -96,10 +96,10 @@ const Sync = (() => {
   const nativeGoogle = () => new Promise((res, rej) => {
     window.milkGoogleToken = tok => fa.signInWithCredential(firebase.auth.GoogleAuthProvider.credential(tok)).then(res, rej);
     window.milkGoogleError = code => rej({ code: code === 'cancel' ? 'auth/popup-closed-by-user' : 'auth/native-' + code });
-    window.MilkNative.googleSignIn();
+    (window.MilkNative || window.MilkDesktop).googleSignIn();
   });
   async function google() {
-    if (window.MilkNative) return nativeGoogle();
+    if (window.MilkNative || window.MilkDesktop) return nativeGoogle();   // phone app, or Windows app (signs in through the normal browser)
     const p = new firebase.auth.GoogleAuthProvider();
     p.setCustomParameters({ prompt: 'select_account' });
     // In the installed app a pop-up window is not available, so go through a full-page redirect.

@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; frame-src https://milk-register-54b35d.firebaseapp.com https://milk-register-54b35d.web.app; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://*.firebaseio.com https://*.firebasedatabase.app; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>My Dairy · Sign in</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body class="solo starting">
+<main id="view"><div class="start"><div class="start-card">
+  <div class="brandrow"><img src="icons/logo.png" alt=""><span><b>My Dairy</b><small>Windows app</small></span></div>
+  <h1 class="start-title" id="dlTitle">Signing in…</h1>
+  <p class="start-sub" id="dlMsg">Google sign-in opens here, in your normal browser. After it, go back to the My Dairy app.<br>Google से साइन इन करें, फिर My Dairy ऐप पर वापस जाएँ।</p>
+  <button class="btn btn-primary btn-lg" id="dlGo" hidden>Continue with Google</button>
+</div></div></main>
+<form id="dlForm" method="post" hidden><input type="hidden" name="state"><input type="hidden" name="tok"></form>
+<script src="vendor/firebase-app-compat.js"></script>
+<script src="vendor/firebase-auth-compat.js"></script>
+<script src="sync-config.js"></script>
+<script src="desktop-login.js"></script>
+</body>
+</html>
