@@ -6,7 +6,7 @@
 const Sync = (() => {
   const AUTH_KEY = 'milkCollection.v2.auth', BASE_KEY = 'milkCollection.v2.base', LAST_UID_KEY = 'milkCollection.v2.lastUid', PORTAL_KEY = 'milkCollection.v2.portal';
   const cfg = typeof SYNC_CONFIG === 'object' && SYNC_CONFIG ? SYNC_CONFIG : {};
-  const CORE = ['farmers', 'txns', 'expenses', 'sales', 'ptx', 'loans', 'stock', 'log'];
+  const CORE = ['farmers', 'txns', 'expenses', 'sales', 'ptx', 'loans', 'stock'];   // history ('log') has its own path, see below
   const LOCAL_SETTINGS = ['theme', 'lastBackup'];   // stay on this phone only
   const CHUNK = 400;
 
@@ -206,6 +206,11 @@ const Sync = (() => {
       }
 
       const core = await call(dbUrl('/core', tok)) || {};
+      const remoteLog = {};
+      if (months) {
+        const d = new Date(), ym = x => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}`;
+        await Promise.all([ym(d), ym(new Date(d.getFullYear(), d.getMonth() - 1, 1))].map(async k => { remoteLog[k] = await call(dbUrl('/log/' + k, tok)); }));
+      } else Object.assign(remoteLog, await call(dbUrl('/log', tok)) || {});
       const rm = {};   // id -> { rec, ym }
       const addMonth = (k, obj) => { for (const id in (obj || {})) if (obj[id] && typeof obj[id] === 'object') rm[id] = { rec: { ...obj[id], id }, ym: k }; };
       if (months) await Promise.all([...months].map(async k => addMonth(k, await call(dbUrl('/milk/' + k, tok)))));
@@ -256,14 +261,24 @@ const Sync = (() => {
       }
       db.milk = outM;
 
-      const strip = s => { const o = { ...s }; for (const k of LOCAL_SETTINGS) delete o[k]; return o; };
       const ls = strip(db.settings), rs = core.settings && typeof core.settings === 'object' ? core.settings : null;
       const sd = decide(ls, rs, base.settings);
       if (sd === 'takeR') { db.settings = { ...db.settings, ...strip(rs) }; db = normalize(db); nb.settings = hash(strip(db.settings)); changed = true; }
       else if (sd === 'same') nb.settings = hash(ls);
       else { nb.settings = hash(ls); push('core/settings', ls, 'settings', null); }
 
-      if (changed) { persist(); showChanges(); }
+      // ----- edit history: kept by month at log/<yyyy-mm>/<id>. Entries are only ever added, never changed or
+      // deleted in the cloud, so the full history stays there even if a phone loses or trims its copy. -----
+      const lym = e => { const d = new Date(e.t || 0); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+      const haveLog = new Set(db.log.map(x => x.id)), addLog = e => { if (e && typeof e === 'object' && safeId(e.id) && !haveLog.has(e.id)) { db.log.push(e); haveLog.add(e.id); changed = true; } };
+      for (const ym in remoteLog) for (const id in (remoteLog[ym] || {})) addLog({ ...remoteLog[ym][id], id });
+      if (core.log && typeof core.log === 'object') { for (const id in core.log) addLog({ ...core.log[id], id }); patch['core/log'] = null; }   // older versions kept it in core
+      if (changed) { db.log.sort((p, q) => (p.t || 0) - (q.t || 0)); if (db.log.length > LOG_MAX) db.log = db.log.slice(-LOG_MAX); }
+      const upd = new Set(base.logUp || []);
+      for (const e of db.log) if (safeId(e.id) && !upd.has(e.id)) patch[`log/${lym(e)}/${e.id}`] = e;
+      nb.logUp = db.log.map(e => e.id);
+
+      if (changed) { persist(); markSettings(); showChanges(); }
       // ----- data applied; now upload this phone's changes -----
       const entries = Object.entries(patch);
       try {
@@ -276,12 +291,13 @@ const Sync = (() => {
           if (c === 'settings') { if (base.settings === undefined) delete nb.settings; else nb.settings = base.settings; }
           else if (base[c] && base[c][id] !== undefined) nb[c][id] = base[c][id]; else delete nb[c][id];
         }
-        nb.done = base.done;
+        nb.done = base.done; nb.logUp = base.logUp || [];
         write(BASE_KEY, nb);
         throw e;
       }
       write(BASE_KEY, nb);
       await publishPortals(tok).catch(e => console.error(e));
+      await cloudCopy(tok).catch(e => console.error(e));
       setAuth({ ...auth, last: Date.now() });
       setState('idle');
     } catch (e) {
@@ -294,6 +310,28 @@ const Sync = (() => {
       if (again) { again = false; touch(); }
     }
   }
+
+  /* ---------- daily cloud copies ----------
+     Once a day, after a sync, the whole register (compressed) is saved at snaps/<date>; 30 days are kept.
+     A wrong delete or edit that reaches every phone can still be undone from one of these. */
+  const COPY_KEY = 'milkCollection.v2.cloudCopy';
+  const strip = s => { const o = { ...s }; for (const k of LOCAL_SETTINGS) delete o[k]; return o; };
+  async function cloudCopy(tok) {
+    const day = today(), mark = auth.uid + '|' + day;
+    if (Store.get(COPY_KEY) === mark || (!db.farmers.length && !db.milk.length)) return;
+    const o = { ...db, settings: strip(db.settings) };
+    await call(dbUrl('/snaps/' + day, tok), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ t: Date.now(), dev: device().name, n: counts(o), z: await pack(JSON.stringify(o)) }) });
+    Store.set(COPY_KEY, mark);
+    const keys = Object.keys(await call(dbUrl('/snaps', tok) + '&shallow=true') || {}), cut = addDays(day, -30);
+    for (const k of keys) if (k < cut) await call(dbUrl('/snaps/' + k, tok), { method: 'DELETE' }).catch(() => {});
+  }
+  /** Cloud copies, newest first: [{ d, t, n }]. */
+  async function copies() {
+    const tok = await token();
+    const keys = Object.keys(await call(dbUrl('/snaps', tok) + '&shallow=true') || {}).sort().reverse();
+    return Promise.all(keys.map(async d => { const [tt, n] = await Promise.all([call(dbUrl(`/snaps/${d}/t`, tok)), call(dbUrl(`/snaps/${d}/n`, tok))]); return { d, t: tt, n }; }));
+  }
+  async function copy(d) { const tok = await token(); return unpack(await call(dbUrl(`/snaps/${d}/z`, tok))); }
 
   /* ---------- screen ---------- */
   function busyTyping() {
@@ -333,6 +371,6 @@ const Sync = (() => {
     setInterval(() => { if (!document.hidden && auth) { if (pendingRender && !busyTyping()) render(); run(false); } }, 120000);
   }
 
-  return { configured, signedIn, emailIn, emailUp, google, phoneSend, phoneVerify, sendReset, signOut, reset, authMsg, run, touch, start, paint, statusText,
+  return { copies, copy, configured, signedIn, emailIn, emailUp, google, phoneSend, phoneVerify, sendReset, signOut, reset, authMsg, run, touch, start, paint, statusText,
     phoneOn: () => !!cfg.phone, email: () => auth && auth.label };
 })();

@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '9.8.3';
+const APP_VERSION = '9.9.0';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -59,12 +59,63 @@ function loadDb() {
 function persist() {
   if (Store.get(SNAP_DATE_KEY) !== today()) {     // once a day keep the register as it was before the first change
     const prev = Store.get(KEY);
-    if (prev) Store.set(SNAP_KEY, prev);
+    if (prev) { Store.set(SNAP_KEY, prev); keepCopy('day'); }
     Store.set(SNAP_DATE_KEY, today());
   }
   return Store.set(KEY, JSON.stringify(db));
 }
-const save = () => { persist(); render(); Sync.touch(); };
+const save = () => { logSettings(); persist(); render(); Sync.touch(); };
+
+/* ---------- saved copies: never lose the register ----------
+   Kept on this device (compressed): one per day for 7 days, plus the 3 latest taken before a restore and before
+   "delete all". The cloud keeps one per day for 30 days (sync.js). Restoring only adds back what is missing. */
+const COPIES_KEY = KEY + '.copies';
+const COLLS = ['farmers', 'milk', 'txns', 'expenses', 'sales', 'ptx', 'loans', 'stock', 'log'];
+const counts = o => ({ f: (o.farmers || []).length, m: (o.milk || []).length, x: (o.txns || []).length });
+async function pack(s) {
+  if (typeof CompressionStream === 'undefined') return 'j:' + s;
+  const u = new Uint8Array(await new Response(new Blob([s]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
+  let b = ''; for (let i = 0; i < u.length; i += 0x8000) b += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+  return 'z:' + btoa(b);
+}
+async function unpack(z) {
+  z = String(z || '');
+  if (z.startsWith('j:')) return z.slice(2);
+  const bin = atob(z.slice(2)), u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+}
+const copyList = () => { try { return JSON.parse(Store.get(COPIES_KEY) || '[]') || []; } catch (e) { return []; } };
+async function keepCopy(why) {
+  const raw = Store.get(KEY); if (!raw) return;          // read now, before anything changes it
+  try {
+    const n = counts(JSON.parse(raw)); if (!n.f && !n.m) return;
+    const k = `${KEY}.copy.${why}.${Date.now()}`;
+    Store.set(k, await pack(raw));
+    let list = [...copyList(), { k, t: Date.now(), why, n }];
+    const keep = new Set(), by = w => list.filter(c => c.why === w).sort((p, q) => q.t - p.t);
+    by('day').slice(0, 7).forEach(c => keep.add(c.k));
+    for (const w of new Set(list.map(c => c.why))) if (w !== 'day') by(w).slice(0, 3).forEach(c => keep.add(c.k));
+    for (const c of list) if (!keep.has(c.k)) Store.remove(c.k);
+    list = list.filter(c => keep.has(c.k));
+    Store.set(COPIES_KEY, JSON.stringify(list));
+  } catch (e) { console.error(e); }
+}
+/** Put back every record of a saved copy that is missing here. Nothing here is changed or removed. */
+async function mergeRestore(obj, source) {
+  await keepCopy('restore');
+  const src = normalize(obj), wasEmpty = !db.farmers.length && !db.milk.length;
+  let added = 0;
+  for (const c of COLLS) {
+    const have = new Set(db[c].map(x => x.id));
+    for (const x of src[c]) if (x && x.id && !have.has(x.id)) { db[c].push(x); have.add(x.id); if (c !== 'log') added++; }
+  }
+  db.log.sort((p, q) => (p.t || 0) - (q.t || 0));
+  if (wasEmpty) { const { theme, lang } = db.settings; db.settings = { ...src.settings, theme, lang }; markSettings(); }
+  logChange('restore', 'system', `${source} · ${t('putBackN')}: ${added}`);
+  save();
+  notify(`${t('putBackN')}: ${added}`, 'ok');
+}
 
 const t = k => (I18N[db.settings.lang] || {})[k] ?? I18N.en[k] ?? k;
 const locale = () => ({ en: 'en-IN', hi: 'hi-IN', mr: 'mr-IN', gu: 'gu-IN' }[db.settings.lang] || 'en-IN') + '-u-nu-latn';
@@ -341,10 +392,63 @@ async function tryUnlock() {
   if (isStaff() && !STAFF_TABS.includes(ui.tab)) ui.tab = 'home';
   ui.sub = ''; ui.farmer = ''; render();
 }
-/** Record of corrections and deletions, so changes to the register can be traced. */
-function logChange(act, kind, text) {
-  db.log.push({ id: uid(), t: Date.now(), who: ui.role, act, kind, text: String(text).slice(0, 240) });
-  if (db.log.length > 1500) db.log = db.log.slice(-1500);
+/* ---------- edit history ----------
+   Every add of money, every correction and deletion, every settings change, restore and PIN change is recorded
+   with who (owner/staff), which device, and the record as it was, so a wrong change can be found and undone.
+   The cloud keeps the full history and the app never deletes it there (sync.js). */
+const DEV_KEY = 'milk.device', LOG_MAX = 3000;
+function device() {
+  let d = null; try { d = JSON.parse(localStorage.getItem(DEV_KEY) || 'null'); } catch (e) { d = null; }
+  if (!d || !d.id) {
+    const ua = navigator.userAgent;
+    d = { id: uid(), name: window.MilkDesktop ? 'Windows app' : window.MilkNative ? 'Android app' : /Android/i.test(ua) ? 'Android phone' : /iPhone|iPad/i.test(ua) ? 'iPhone' : /Windows/i.test(ua) ? 'Windows computer' : /Mac/i.test(ua) ? 'Mac' : 'Browser' };
+    try { localStorage.setItem(DEV_KEY, JSON.stringify(d)); } catch (e) { /* private mode */ }
+  }
+  return d;
+}
+/** A record as kept in history: a copy, without the photo (too big). */
+const slim = x => { if (!x) return x; const o = JSON.parse(JSON.stringify(x)); if (o.photo) o.photo = '[photo]'; return o; };
+function logChange(act, kind, text, extra = {}) {
+  const e = { id: uid(), t: Date.now(), who: ui.role || 'owner', dev: device().name, act, kind, text: String(text).slice(0, 400) };
+  for (const k of ['coll', 'ref', 'refs', 'before', 'after']) if (extra[k] != null) e[k] = extra[k];
+  db.log.push(e);
+  if (db.log.length > LOG_MAX) db.log = db.log.slice(-LOG_MAX);
+}
+/** Which fields changed, in words: "Phone: 98… → 97…". */
+function diffText(kind, a, b) {
+  const F = FORMS[kind === 'product' ? 'txn' : kind], lbl = F ? Object.fromEntries(F.fields.map(f => [f[0], f[2]])) : {}, out = [];
+  const show = v => { const s = String(v ?? '').trim(); return s ? s.slice(0, 40) : '–'; };
+  for (const k of new Set([...Object.keys(a || {}), ...Object.keys(b || {})])) {
+    if (k === 'id') continue;
+    const x = a ? a[k] : undefined, y = b ? b[k] : undefined;
+    if (JSON.stringify(x ?? '') === JSON.stringify(y ?? '')) continue;
+    if (k === 'photo') out.push(t('photo'));
+    else if (k === 'portal') out.push(t('farmerLogin'));
+    else out.push(`${t(lbl[k] || k)}: ${show(k === 'farmer' ? farmerLabel(farmerById(x)) : x)} → ${show(k === 'farmer' ? farmerLabel(farmerById(y)) : y)}`);
+  }
+  return out.join(' · ');
+}
+const lineOf = (kind, x) => kind === 'milk' ? milkLine(x) : recLine(kind, x);
+// Settings: compared on every save, so any change (rates, bill cycle, logo, name…) is recorded wherever it is made.
+const SET_SKIP = ['theme', 'lastBackup', 'lang'];
+let setBase = '';
+const setSnap = () => { const o = { ...db.settings }; for (const k of SET_SKIP) delete o[k]; return o; };
+function markSettings() { setBase = JSON.stringify(setSnap()); }
+function logSettings() {
+  const cur = setSnap(), s = JSON.stringify(cur);
+  if (!setBase) { setBase = s; return; }
+  if (s === setBase) return;
+  const old = JSON.parse(setBase), parts = [], before = {}, after = {};
+  setBase = s;
+  for (const k of new Set([...Object.keys(old), ...Object.keys(cur)])) {
+    const p = JSON.stringify(old[k] ?? null), q = JSON.stringify(cur[k] ?? null);
+    if (p === q) continue;
+    if (k === 'rates') { for (const ty of ['cow', 'buffalo']) if (JSON.stringify(old.rates?.[ty]) !== JSON.stringify(cur.rates?.[ty])) parts.push(`${t('rateChart')} (${t(ty)})`); }
+    else if (k === 'logo') parts.push(t('dairyLogo'));
+    else { const lb = { dairyName: 'dairyName', receiptLine: 'receiptLine', billDays: 'billCycle', slipVia: 'slipVia', quality: 'qualityBy' }[k]; parts.push(`${t(lb || k)}: ${String(old[k] ?? '–').slice(0, 30) || '–'} → ${String(cur[k] ?? '–').slice(0, 30) || '–'}`); }
+    if (k !== 'logo' && p.length + q.length < 12000) { before[k] = old[k] ?? null; after[k] = cur[k] ?? null; }
+  }
+  logChange('settings', 'settings', parts.join(' · '), Object.keys(before).length ? { before, after } : {});
 }
 const milkLine = m => `${farmerLabel(farmerById(m.farmer))} · ${fday(m.date)} ${sessName(m.session)} · ${qtyf(m.qty)} L · ${t('fat')} ${m.fat || '–'} · ${money(m.amount)}`;
 const recLine = (kind, x) => kind === 'farmer' ? `${x.code} · ${x.name}`
@@ -922,9 +1026,10 @@ function setCut(kind, fid, amt) {
   const max = r2(dueLeft(kind, fid) + (cur ? num(cur.amount) : 0));
   amt = r2(Math.max(0, amt));
   if (amt > max) { notify(`${t(kind === 'adv' ? 'cutMax' : 'cutMaxFeed')} ${money(max)}`, 'error'); amt = max; }
-  if (!amt) db.txns = db.txns.filter(x => x.id !== id);
-  else if (cur) { cur.amount = amt; cur.date = payDate(); }
-  else db.txns.push({ id, date: payDate(), farmer: fid, type: cutT, amount: amt, note: '' });
+  const before = slim(cur);
+  if (!amt) { db.txns = db.txns.filter(x => x.id !== id); if (cur) logChange('delete', 'txn', recLine('txn', cur), { coll: 'txns', ref: id, before }); }
+  else if (cur) { if (num(cur.amount) !== amt) { cur.amount = amt; cur.date = payDate(); logChange('edit', 'txn', `${recLine('txn', before)}  →  ${recLine('txn', cur)}`, { coll: 'txns', ref: id, before, after: slim(cur) }); } }
+  else { const rec = { id, date: payDate(), farmer: fid, type: cutT, amount: amt, note: '' }; db.txns.push(rec); logChange('add', 'txn', recLine('txn', rec), { coll: 'txns', ref: id, after: slim(rec) }); }
   save();
 }
 /** One line under a bill row: what is still due, and the box to type this bill's cut. */
@@ -1237,12 +1342,38 @@ function removeDemo() {
 const demoCard = () => `<div class="card">${hic('users', t('demoTitle'))}<p class="note">${esc(t('demoNote'))}</p>
     ${hasDemo() ? `<button class="btn btn-danger" data-act="demoRemove">${ic('trash-2')}${esc(t('demoRemove'))}</button>` : `<button class="btn" data-act="demoLoad">${ic('users')}${esc(t('demoLoad'))}</button>`}</div>`;
 
+const H_ACT = { delete: ['deleted', 'trash-2', ' bad'], edit: ['edited', 'pencil', ' warn'], add: ['addedH', 'plus', ''], settings: ['settingsChanged', 'settings', ' warn'], restore: ['putBack', 'refresh-cw', ''], bulk: ['otherH', 'info', ''] };
+const histMatch = x => {
+  const f = ui.hf || 'all', q = String(ui.hq || '').trim().toLowerCase();
+  return (f === 'all' || (f === 'other' ? !['delete', 'edit', 'add'].includes(x.act) : x.act === f)) && (!ui.hStaff || x.who === 'staff')
+    && (!q || `${x.text} ${x.dev || ''} ${t('k_' + x.kind)}`.toLowerCase().includes(q));
+};
+const canUndo = x => !isStaff() && !!((x.act === 'delete' || x.act === 'edit') && x.before && x.coll && db[x.coll]
+  || x.act === 'settings' && x.before && Object.keys(x.before).length || x.act === 'add' && x.coll && db[x.coll] && (x.ref || (x.refs || []).length));
+function histListHtml() {
+  const rows = db.log.filter(histMatch).sort((p, q) => q.t - p.t), tf = new Intl.DateTimeFormat(locale(), { hour: 'numeric', minute: '2-digit' });
+  if (!rows.length) return `<div class="card flush">${empty('history', t('noEntries'))}</div>`;
+  let day = '', html = '';
+  for (const x of rows.slice(0, ui.lim)) {
+    const d = new Date(x.t), dk = ymd(d), [lb, icn, cls] = H_ACT[x.act] || H_ACT.bulk;
+    if (dk !== day) { html += `${day ? '</ul></div>' : ''}<div class="sec-h"><h3>${esc(fdate(dk))}</h3></div><div class="card flush"><ul class="list hist">`; day = dk; }
+    const undo = canUndo(x) ? `<button class="btn btn-sm" data-act="histUndo" data-id="${esc(x.id)}">${ic(x.act === 'delete' ? 'refresh-cw' : x.act === 'add' ? 'trash-2' : 'arrow-left')}${esc(t(x.act === 'delete' ? 'putBack' : x.act === 'add' ? 'removeIt' : 'undoChange'))}</button>` : '';
+    html += `<li><span class="stat-ic${cls}">${ic(icn)}</span>
+      <div class="grow"><b>${esc(t(lb))} · ${esc(t('k_' + x.kind))}</b><small class="wrap">${esc(x.text)}</small>
+        <small>${esc(tf.format(d))} · ${esc(t(x.who === 'staff' ? 'staff' : 'owner'))}${x.dev ? ' · ' + esc(x.dev) : ''}</small>${undo ? `<div class="hundo">${undo}</div>` : ''}</div></li>`;
+  }
+  return html + '</ul></div>' + moreBtn(rows.length);
+}
 SUBS.history = () => {
-  const rows = db.log.slice(-500).reverse(), tf = new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
-  return `<p class="note">${esc(t('historyNote'))}</p><div class="card flush">${rows.length ? `<ul class="list hist">${rows.slice(0, ui.lim).map(x => `<li>
-    <span class="stat-ic${x.act === 'delete' ? ' bad' : ''}">${ic(x.act === 'delete' ? 'trash-2' : 'pencil')}</span>
-    <div class="grow"><b>${esc(t(x.act === 'delete' ? 'deleted' : 'edited'))} · ${esc(t('k_' + x.kind))}</b><small class="wrap">${esc(x.text)}</small>
-      <small>${esc(tf.format(new Date(x.t)))} · ${esc(t(x.who === 'staff' ? 'staff' : 'owner'))}</small></div></li>`).join('')}</ul>` : empty('history', t('noEntries'))}</div>${moreBtn(rows.length)}`;
+  const chip = (k, l) => `<button class="chip${(ui.hf || 'all') === k ? ' on' : ''}" data-act="hFilter" data-v="${k}">${esc(t(l))}</button>`;
+  const n = db.log.filter(x => x.act === 'delete' && Date.now() - x.t < 7 * 864e5).length;
+  return `<p class="note">${esc(t('historyNote2'))}</p>
+    ${n ? `<div class="notice">${ic('triangle-alert')}<span>${n} ${esc(t('deletedWeek'))}</span></div>` : ''}
+    <div class="toolbar"><div class="search">${ic('search')}<input id="hSearch" type="search" placeholder="${esc(t('searchHistory'))}" value="${esc(ui.hq || '')}" aria-label="${esc(t('searchHistory'))}"></div></div>
+    <div class="chips">${chip('all', 'histAll')}${chip('delete', 'deleted')}${chip('edit', 'edited')}${chip('add', 'addedH')}${chip('other', 'otherH')}
+      <button class="chip${ui.hStaff ? ' on' : ''}" data-act="hStaff">${ic('users')}${esc(t('staffOnly'))}</button></div>
+    <div id="hList">${histListHtml()}</div>
+    <div class="card">${hic('phone', t('deviceName'))}<p class="note">${esc(t('deviceNameNote'))}</p><input id="devName" maxlength="30" value="${esc(device().name)}"></div>`;
 };
 function lockCard() {
   const c = lockCfg();
@@ -1256,7 +1387,9 @@ function lockCard() {
 SUBS.backup = () => `<div class="card">${hic('database-backup', t('backup'))}
     <p class="note">${esc(t('dataNote'))}</p>
     <p class="note">${esc(t('lastBackup'))}: <b class="ink">${db.settings.lastBackup ? esc(fdate(db.settings.lastBackup.slice(0, 10))) : esc(t('never'))}</b></p>
-    <div class="actions"><button class="btn btn-primary" data-act="backup">${ic('download')}${esc(t('downloadBackup'))}</button><button class="btn" data-act="restore">${ic('upload')}${esc(t('restoreBackup'))}</button></div></div>${demoCard()}`;
+    <div class="actions"><button class="btn btn-primary" data-act="backup">${ic('download')}${esc(t('downloadBackup'))}</button><button class="btn" data-act="restore">${ic('upload')}${esc(t('restoreBackup'))}</button></div></div>
+  <div class="card">${hic('history', t('savedCopies'))}<p class="note">${esc(t('savedCopiesNote'))}</p>
+    <button class="btn" data-act="copies">${ic('calendar-dots')}${esc(t('showCopies'))}</button></div>${demoCard()}`;
 
 SUBS.settings = () => { const s = db.settings; return `<div class="card">${hic('storefront', t('dairyDetails'))}
     <div class="lab"><span>${esc(t('dairyLogo'))}</span><div class="photo-row"><span class="logo big pic">${brandMark()}</span>
@@ -1470,8 +1603,16 @@ function submitForm(form) {
   if (kind === 'stock') { if (!v.item) return fail('itemReq', 'item'); if (!(v.qty > 0)) return fail('qtyRateReq', 'qty'); v.amount = r2(v.qty * v.rate); }
   if (kind === 'sale') { if (!(v.qty > 0 && v.rate > 0)) return fail('qtyRateReq', v.qty > 0 ? 'rate' : 'qty'); v.amount = r2(v.qty * v.rate); }
   const store = db[F.store];
-  if (id) { const cur = store.find(x => x.id === id), was = recLine(kind, cur); Object.assign(cur, v); if (kind !== 'farmer' && was !== recLine(kind, cur)) logChange('edit', kind, `${was}  →  ${recLine(kind, cur)}`); }
-  else store.push({ id: uid(), ...v });
+  const lk = kind === 'product' ? 'txn' : kind;
+  if (id) {
+    const cur = store.find(x => x.id === id), was = recLine(lk, cur), before = slim(cur);
+    Object.assign(cur, v);
+    const d = diffText(kind, before, slim(cur));
+    if (d) logChange('edit', lk, lk === 'farmer' ? `${cur.code} · ${cur.name} · ${d}` : `${was}  →  ${recLine(lk, cur)}`, { coll: F.store, ref: id, before, after: slim(cur) });
+  } else {
+    const rec = { id: uid(), ...v }; store.push(rec);
+    logChange('add', lk, recLine(lk, rec), { coll: F.store, ref: rec.id, after: slim(rec) });
+  }
   closeDlg(); save(); notify(t('saved'));
 }
 
@@ -1492,7 +1633,9 @@ const ACT = {
     const rows = bonusRows().filter(x => x.amt > 0);
     if (!rows.length || !await ask({ title: t('addBonus'), text: `${t('bonusConfirm')} ${rows.length} · ${money(sum(rows, 'amt'))}`, ok: t('addBonus') })) return;
     const note = `${fday(ui.bonFrom)} – ${fdate(ui.bonTo)} · ${money(num(ui.bonRate))}/L`;
-    for (const x of rows) db.txns.push({ id: uid(), date: today(), farmer: x.f.id, type: 'bonus', amount: x.amt, note });
+    const ids = [];
+    for (const x of rows) { const id = uid(); ids.push(id); db.txns.push({ id, date: today(), farmer: x.f.id, type: 'bonus', amount: x.amt, note }); }
+    logChange('add', 'txn', `${t('addBonus')} · ${note} · ${rows.length} ${t('farmers')} · ${money(sum(rows, 'amt'))}`, { coll: 'txns', refs: ids });
     ui.bonRate = ''; save(); notify(t('saved'));
   },
   shiftPrint: () => {
@@ -1584,7 +1727,8 @@ const ACT = {
     const { kind, id } = ui.form;
     if (kind === 'farmer' && (db.milk.some(m => m.farmer === id) || db.txns.some(x => x.farmer === id))) return notify(t('hasRecords'), 'error');
     if (!await confirmDelete()) return;
-    const s = FORMS[kind].store, gone = db[s].find(x => x.id === id); if (gone) logChange('delete', kind, recLine(kind, gone));
+    const s = FORMS[kind].store, gone = db[s].find(x => x.id === id), lk = kind === 'product' ? 'txn' : kind;
+    if (gone) logChange('delete', lk, recLine(lk, gone), { coll: s, ref: id, before: slim(gone) });
     db[s] = db[s].filter(x => x.id !== id);
     closeDlg(); save();
   },
@@ -1605,8 +1749,13 @@ const ACT = {
     if (!(v.qty > 0) || !(v.rate > 0)) { notify(t('qtyRateReq'), 'error'); return $(v.qty > 0 ? '#eRate' : '#eQty').focus(); }
     const rec = { date: ui.date, session: ui.session, farmer: v.farmer, qty: r2(v.qty), fat: v.fat, snf: v.snf, ...(v.clr ? { clr: v.clr } : {}), rate: r2(v.rate), amount: r2(v.qty * v.rate) };
     let m;
-    if (ui.editMilk) { m = db.milk.find(x => x.id === ui.editMilk); const was = milkLine(m); Object.assign(m, rec); if (was !== milkLine(m)) logChange('edit', 'milk', `${was}  →  ${qtyf(m.qty)} L · ${t('fat')} ${m.fat || '–'} · ${money(m.amount)}`); }
-    else { m = { id: uid(), ...rec }; db.milk.push(m); }
+    if (ui.editMilk) {
+      m = db.milk.find(x => x.id === ui.editMilk); const was = milkLine(m), before = slim(m); Object.assign(m, rec);
+      if (was !== milkLine(m)) logChange('edit', 'milk', `${was}  →  ${qtyf(m.qty)} L · ${t('fat')} ${m.fat || '–'} · ${money(m.amount)}`, { coll: 'milk', ref: m.id, before, after: slim(m) });
+    } else {
+      m = { id: uid(), ...rec }; db.milk.push(m);
+      if (m.date < addDays(today(), -1)) logChange('add', 'milk', `${t('addedLate')} · ${milkLine(m)}`, { coll: 'milk', ref: m.id, after: slim(m) });   // entry for an older day
+    }
     ui.editMilk = null; ui.rateTouched = false; ui.lastSlip = m.id; ui.kp = 'eCode';
     save();
     notify(`${farmerById(m.farmer)?.name} · ${qtyf(m.qty)} L · ${money(m.amount)}`, 'ok', t(db.settings.slipVia === 'sms' ? 'smsSlip' : 'sendSlip'), 'waSlip');
@@ -1623,7 +1772,7 @@ const ACT = {
   cancelEdit: () => { ui.editMilk = null; ui.rateTouched = false; render(); },
   delMilk: async d => {
     if (!await confirmDelete()) return;
-    const gone = db.milk.find(x => x.id === d.id); if (gone) logChange('delete', 'milk', milkLine(gone));
+    const gone = db.milk.find(x => x.id === d.id); if (gone) logChange('delete', 'milk', milkLine(gone), { coll: 'milk', ref: gone.id, before: slim(gone) });
     db.milk = db.milk.filter(x => x.id !== d.id); ui.editMilk = null; ui.rateTouched = false; save();
   },
   waSlip: () => {
@@ -1659,6 +1808,63 @@ const ACT = {
     render();
   },
   restore: () => $('#restoreFile').click(),
+  hFilter: d => { ui.hf = d.v; render(); },
+  hStaff: () => { ui.hStaff = !ui.hStaff; render(); },
+  histUndo: async d => {
+    const e = db.log.find(x => x.id === d.id); if (!e || !canUndo(e)) return;
+    if (e.act === 'settings') {
+      if (!await ask({ title: t('undoChange'), text: e.text, ok: t('undoChange') })) return;
+      for (const [k, v] of Object.entries(e.before)) { if (v == null) delete db.settings[k]; else db.settings[k] = v; }
+      db = normalize(db); save(); return notify(t('saved'));
+    }
+    const coll = e.coll, list = db[coll];
+    if (e.act === 'delete') {
+      if (list.some(x => x.id === e.before.id)) return notify(t('alreadyThere'), 'error');
+      if (!await ask({ title: t('putBack'), text: e.text, ok: t('putBack') })) return;
+      const rec = { ...e.before }; if (rec.photo === '[photo]') delete rec.photo;
+      list.push(rec); logChange('restore', e.kind, lineOf(e.kind, rec), { coll, ref: rec.id, after: slim(rec) });
+    } else if (e.act === 'edit') {
+      const cur = list.find(x => x.id === e.before.id); if (!cur) return notify(t('recGone'), 'error');
+      if (!await ask({ title: t('undoChange'), text: `${lineOf(e.kind, cur)}  →  ${lineOf(e.kind, e.before)}`, ok: t('undoChange') })) return;
+      const before = slim(cur), photo = cur.photo;
+      for (const k of Object.keys(cur)) if (k !== 'id' && !(k in e.before)) delete cur[k];
+      Object.assign(cur, e.before); if (cur.photo === '[photo]') { if (photo) cur.photo = photo; else delete cur.photo; }
+      logChange('restore', e.kind, `${lineOf(e.kind, before)}  →  ${lineOf(e.kind, cur)}`, { coll, ref: cur.id, before, after: slim(cur) });
+    } else {
+      const ids = new Set(e.refs || [e.ref]), gone = list.filter(x => ids.has(x.id));
+      if (!gone.length) return notify(t('recGone'), 'error');
+      if (!await ask({ title: t('removeIt'), text: `${gone.length} · ${e.text}`, ok: t('removeIt'), danger: true })) return;
+      db[coll] = list.filter(x => !ids.has(x.id));
+      logChange('delete', e.kind, `${t('removeIt')}: ${e.text}`, gone.length === 1 ? { coll, ref: gone[0].id, before: slim(gone[0]) } : {});
+    }
+    save(); notify(t('saved'));
+  },
+  copies: async () => {
+    const tf = new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+    const row = (src, key, when, n, why) => `<li><span class="stat-ic">${ic(src === 'cloud' ? 'cloud' : 'database-backup')}</span><div class="grow"><b>${esc(when)}</b>
+      <small class="num">${n ? `${n.f} ${esc(t('farmers'))} · ${n.m} ${esc(t('milkEntries'))}` : ''}${why ? ' · ' + esc(t(why)) : ''}</small></div>
+      <button class="btn btn-sm" data-act="copyRestore" data-src="${src}" data-k="${esc(key)}">${ic('refresh-cw')}${esc(t('restoreCopy'))}</button></li>`;
+    const local = copyList().sort((p, q) => q.t - p.t).map(c => row('local', c.k, tf.format(new Date(c.t)), c.n, c.why === 'day' ? 'copyDay' : c.why === 'restore' ? 'copyRestoreWhy' : 'copyDeleteWhy')).join('');
+    const draw = cloud => openDlg(sheetHead(esc(t('savedCopies'))) + `<p class="note">${esc(t('restoreMerge'))}</p>
+      <div class="sec-h"><h3>${esc(t('copiesCloud'))}</h3></div><div class="card flush"><ul class="list">${cloud}</ul></div>
+      <div class="sec-h"><h3>${esc(t('copiesHere'))}</h3></div><div class="card flush">${local ? `<ul class="list">${local}</ul>` : empty('database-backup', t('noCopies'))}</div>`);
+    if (!Sync.signedIn()) return draw(`<li><div class="grow"><small>${esc(t('copiesSignIn'))}</small></div></li>`);
+    draw(`<li><div class="grow"><small>${esc(t('syncing'))}</small></div></li>`);
+    try {
+      const list = await Sync.copies();
+      if ($('#dlg').open) draw(list.length ? list.map(c => row('cloud', c.d, c.t ? tf.format(new Date(c.t)) : fdate(c.d), c.n, '')).join('') : `<li><div class="grow"><small>${esc(t('noCopies'))}</small></div></li>`);
+    } catch (e) { console.error(e); if ($('#dlg').open) draw(`<li><div class="grow"><small>${esc(t('syncOffline'))}</small></div></li>`); }
+  },
+  copyRestore: async (d, el) => {
+    try {
+      el.disabled = true;
+      const raw = d.src === 'cloud' ? await Sync.copy(d.k) : await unpack(Store.get(d.k));
+      const obj = JSON.parse(raw), n = counts(obj);
+      closeDlg();
+      if (!await ask({ title: t('restoreCopy'), text: `${n.f} ${t('farmers')} · ${n.m} ${t('milkEntries')}. ${t('restoreMerge')}`, ok: t('restoreCopy') })) return;
+      await mergeRestore(obj, t('savedCopies'));
+    } catch (e) { console.error(e); notify(t('errorGeneric'), 'error'); el.disabled = false; }
+  },
   saveSettings: () => {
     const s = db.settings;
     s.dairyName = $('#sName').value.trim(); s.receiptLine = $('#sLine').value.trim(); s.lang = $('#sLang').value; s.billDays = +$('#sCycle').value; s.theme = $('#sTheme').value; s.slipVia = $('#sVia').value; s.quality = $('#sQual').value;
@@ -1707,11 +1913,11 @@ const ACT = {
   demoLoad: async () => {
     if (hasDemo()) return;
     if (!await ask({ title: t('demoLoad'), text: t('demoNote'), ok: t('demoLoad') })) return;
-    loadDemo(); ui.billFrom = ''; ui.tab = 'home'; ui.sub = ''; save(); notify(t('demoLoaded')); window.scrollTo(0, 0);
+    loadDemo(); logChange('bulk', 'system', t('demoLoaded')); ui.billFrom = ''; ui.tab = 'home'; ui.sub = ''; save(); notify(t('demoLoaded')); window.scrollTo(0, 0);
   },
   demoRemove: async () => {
     if (!await ask({ title: t('demoRemove'), text: t('demoRemoveText'), ok: t('demoRemove'), danger: true })) return;
-    removeDemo(); ui.farmer = ''; save(); notify(t('demoRemoved'));
+    removeDemo(); logChange('bulk', 'system', t('demoRemoved')); ui.farmer = ''; save(); notify(t('demoRemoved'));
   },
   rateEdit: d => { ui.rateEdit = d.v; render(); },
   rateSchedule: () => {
@@ -1765,7 +1971,9 @@ const ACT = {
     const due = billsFor(ui.billFrom, ui.billTo).filter(b => b.net > 0);
     if (!due.length) return notify(t('nothingDue'), 'error');
     if (!await ask({ title: t('payAll'), text: `${due.length} ${t('farmers')} · ${money(sum(due, 'net'))}. ${t('payAllText')}`, ok: t('payAll') })) return;
-    for (const b of due) db.txns.push({ id: uid(), date: payDate(), farmer: b.f.id, type: 'payment', amount: b.net, note: payNote() });
+    const ids = [];
+    for (const b of due) { const id = uid(); ids.push(id); db.txns.push({ id, date: payDate(), farmer: b.f.id, type: 'payment', amount: b.net, note: payNote() }); }
+    logChange('add', 'txn', `${t('payAll')} · ${fday(ui.billFrom)} – ${fdate(ui.billTo)} · ${due.length} ${t('farmers')} · ${money(sum(due, 'net'))}`, { coll: 'txns', refs: ids });
     save(); notify(t('saved'));
   },
   bankCsv: () => {
@@ -1788,7 +1996,9 @@ const ACT = {
     }
     if (!todo.length) return notify(t('nothingDue'), 'error');
     if (!await ask({ title: t('loanApply'), text: `${todo.length} · ${money(sum(todo, 'amount'))}. ${t('loanApplyText')}`, ok: t('loanApply') })) return;
-    db.txns.push(...todo); save(); notify(t('saved'));
+    db.txns.push(...todo);
+    logChange('add', 'txn', `${t('loanApply')} · ${todo.length} · ${money(sum(todo, 'amount'))}`, { coll: 'txns', refs: todo.map(x => x.id) });
+    save(); notify(t('saved'));
   },
   printYear: () => {
     const f = farmerById(ui.farmer), d = new Date(), y0 = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
@@ -1814,12 +2024,15 @@ const ACT = {
     if (o) c.owner = await pinHash(o);
     if (st) c.staff = await pinHash(st);
     if (c.staff && c.staff === c.owner) return notify(t('pinSame'), 'error');
-    Store.set(LOCK_KEY, JSON.stringify(c)); render(); notify(t('saved'));
+    Store.set(LOCK_KEY, JSON.stringify(c));
+    logChange('settings', 'settings', `${t('appLock')}: ${[o && t('ownerPin'), st && t('staffPin')].filter(Boolean).join(', ')}`);
+    save(); notify(t('saved'));
   },
-  lockOff: async () => { if (await ask({ title: t('removeLock'), ok: t('removeLock'), danger: true })) { Store.remove(LOCK_KEY); render(); } },
+  lockOff: async () => { if (await ask({ title: t('removeLock'), ok: t('removeLock'), danger: true })) { Store.remove(LOCK_KEY); logChange('settings', 'settings', t('removeLock')); save(); } },
   lockNow: () => { if (lockCfg().owner) showLock(); },
   deleteAll: async () => {
     if (!await ask({ title: t('deleteAll'), text: t('deleteAllPrompt'), ok: t('delete'), danger: true, require: 'DELETE' })) return;
+    await keepCopy('deleteAll');   // can still be brought back from Backup > Saved copies
     const { lang, theme } = db.settings; Sync.signOut(); Sync.reset(); db = blankDb();   // forget the sync record too, or signing back in would empty the cloud copy Object.assign(db.settings, { lang, theme }); ui.tab = 'home'; ui.sub = ''; save();
   }
 };
@@ -1853,6 +2066,7 @@ document.addEventListener('input', e => {
   } else if (id === 'eRate') { ui.rateTouched = e.target.value !== ''; updateEntry(false); }
   else if (['eQty', 'eFat', 'eSnf'].includes(id)) updateEntry();
   else if (id === 'fSearch') { ui.search = e.target.value; $('#fList').innerHTML = farmerListHtml(); }
+  else if (id === 'hSearch') { ui.hq = e.target.value; ui.lim = LIM; $('#hList').innerHTML = histListHtml(); }
   else if (id === 'nRate') { ui.bonRate = e.target.value; $('#nList').innerHTML = bonusListHtml(); }
   else if (id === 'pSearch') $('#pList').innerHTML = pickListHtml(e.target.value.trim().toLowerCase());
   else if (e.target.matches('[data-rate]')) rateExamples();
@@ -1870,6 +2084,7 @@ document.addEventListener('change', e => {
   else if (id === 'btW') btSet('btWidth', v);
   else if (id === 'btAutoSel') btSet('btAuto', v);
   else if (id === 'restoreFile') restoreFrom(e.target);
+  else if (id === 'devName') { const dv = device(); dv.name = v.trim().slice(0, 30) || dv.name; try { localStorage.setItem(DEV_KEY, JSON.stringify(dv)); } catch (er) { /* ignore */ } notify(t('saved')); }
   else if (id === 'photoFile') photoFrom(e.target);
   else if (id === 'logoFile') logoFrom(e.target);
 });
@@ -1899,8 +2114,9 @@ async function restoreFrom(input) {
     obj = JSON.parse(await file.text());
     if (!obj || !Array.isArray(obj.farmers) || !Array.isArray(obj.milk)) throw new Error('shape');
   } catch (err) { return notify(t('badFile'), 'error'); }
-  if (!await ask({ title: t('restoreBackup'), text: t('restoreConfirm'), ok: t('restoreBackup'), danger: true })) return;
-  Sync.reset(); db = normalize(obj); save(); notify(t('restored'));
+  const n = counts(obj);
+  if (!await ask({ title: t('restoreBackup'), text: `${n.f} ${t('farmers')} · ${n.m} ${t('milkEntries')}. ${t('restoreMerge')}`, ok: t('restoreBackup') })) return;
+  await mergeRestore(obj, `${t('restoreBackup')}: ${file.name}`);
 }
 
 /* ---------- render ---------- */
@@ -1908,7 +2124,7 @@ let limKey = '';
 const LIM = 25;
 const moreBtn = n => n > ui.lim ? `<button class="btn showmore" data-act="showMore">${ic('chevron-down')}${esc(t('showMore'))} <span class="num">(${n - ui.lim})</span></button>` : '';
 function render() {
-  const lk = [ui.tab, ui.sub, ui.farmer, ui.fTab, ui.acct, ui.fp, ui.bFilter].join('|');
+  const lk = [ui.tab, ui.sub, ui.farmer, ui.fTab, ui.acct, ui.fp, ui.bFilter, ui.hf, ui.hStaff].join('|');
   if (lk !== limKey || !ui.lim) { limKey = lk; ui.lim = LIM; }
   document.documentElement.lang = db.settings.lang;
   if (ui.start === 'signin' && Sync.signedIn()) { Store.set(ROLE_KEY, 'dairy'); ui.start = ''; }
@@ -1934,6 +2150,7 @@ function render() {
 Store.onFail = () => notify(t('storageFull'), 'error');
 Store.ready.then(() => {
   loadDb();
+  markSettings();
   pickStart();
   render();
   if (recovered) notify(t('recovered'), 'error');

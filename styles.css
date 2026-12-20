@@ -1119,6 +1119,12 @@ dialog #toast{position:fixed}
 .billdoc.bill .kv .tot{padding-top:10px;border-top:2px solid var(--bk);color:var(--bk-hi);font-size:16px}
 .billdoc.bill .bill-sign span{border-top-color:var(--bk)}
 
+/* edit history */
+.hist .stat-ic.warn{background:var(--warn-soft);color:var(--warn)}
+.hist .hundo{margin-top:6px}
+.hist .hundo .btn{min-height:34px}
+#hList .sec-h:first-child{margin-top:4px}
+
 /* ---------- phones: everything fits the screen ---------- */
 .start .btn,.start-card .btn{max-width:100%;white-space:normal;height:auto;min-height:52px;padding-top:10px;padding-bottom:10px;line-height:1.25;text-align:center}
 .start-card{min-width:0;max-width:100%}
