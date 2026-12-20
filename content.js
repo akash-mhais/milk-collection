@@ -1,7 +1,7 @@
 /* Content the owner sends from the admin panel (admin.html): ads, notices, and the "new version ready" check.
    Shared by the dairy app (index.html) and the farmer app (farmer.html). Everything comes from the public
    "pub" branch of the database, which only admins can write. */
-const WEB_VERSION = '10.1.2';
+const WEB_VERSION = '10.1.3';
 const Pub = (() => {
   const KEY = 'milk.pub', SEEN = 'milk.seenNotices', FIRST = 'milk.firstRun';
   const cfg = typeof SYNC_CONFIG !== 'undefined' ? SYNC_CONFIG : {};
