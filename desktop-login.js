@@ -20,7 +20,11 @@
     try { await fa.signOut(); } catch (e) { /* the browser need not stay signed in */ }
     sessionStorage.removeItem(KEY);
     say('Signed in', 'Going back to the My Dairy app…');
-    const f = $('dlForm'); f.action = `http://127.0.0.1:${ctx.port}/done`; f.state.value = ctx.state; f.tok.value = tok; f.submit();
+    const f = $('dlForm'); f.action = `http://127.0.0.1:${ctx.port}/done`; f.state.value = ctx.state; f.tok.value = tok;
+    try { f.submit(); } catch (e) { console.error(e); }
+    // If the browser holds the hand-back (it can ask about reaching apps on this computer), offer a button.
+    setTimeout(() => { say('Almost done', 'Click the button to finish signing in to the My Dairy app.'); $('dlBack').hidden = false; }, 3000);
+    $('dlBack').onclick = () => f.submit();
   }
   const go = async () => {
     $('dlGo').hidden = true; say('Signing in…');
