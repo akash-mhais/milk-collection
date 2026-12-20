@@ -36,7 +36,7 @@
 
   let fa = null, user = null;
   const S = {
-    view: 'overview', profiles: {}, subs: {}, coupons: {}, pub: {}, adstats: {}, admins: {}, notes: {},
+    view: 'overview', profiles: {}, subs: {}, coupons: {}, pub: {}, hbstats: {}, admins: {}, notes: {},
     filter: 'all', q: '', codeFilter: 'unused', codeQ: '', open: null, logMonths: [], logMonth: '', log: null, logQ: '', loadedAt: 0
   };
 
@@ -51,9 +51,9 @@
     return j;
   }
   async function loadAll() {
-    const [profiles, subs, coupons, pub, adstats, admins, notes] = await Promise.all(
-      ['profiles', 'subs', 'coupons', 'pub', 'adstats', 'admins', 'adminNotes'].map(p => api(p).catch(() => null)));
-    Object.assign(S, { profiles: profiles || {}, subs: subs || {}, coupons: coupons || {}, pub: pub || {}, adstats: adstats || {}, admins: admins || {}, notes: notes || {}, loadedAt: Date.now() });
+    const [profiles, subs, coupons, pub, hbstats, admins, notes] = await Promise.all(
+      ['profiles', 'subs', 'coupons', 'pub', 'hbstats', 'admins', 'adminNotes'].map(p => api(p).catch(() => null)));
+    Object.assign(S, { profiles: profiles || {}, subs: subs || {}, coupons: coupons || {}, pub: pub || {}, hbstats: hbstats || {}, admins: admins || {}, notes: notes || {}, loadedAt: Date.now() });
   }
 
   /* ---------- who is who ---------- */
@@ -175,7 +175,7 @@
       for (const v of Object.values(d.devs)) if (v && now - (+v.seen || 0) < 30 * DAY) { const k = v.plat === 'android' ? 'Android app' : v.plat === 'windows' ? 'Windows app' : 'Website'; plat[k] = (plat[k] || 0) + 1; }
       if (d.ver && now - d.seen < 30 * DAY) vers['Version ' + d.ver] = (vers['Version ' + d.ver] || 0) + 1;
     }
-    const clicks = Object.values(S.adstats).reduce((a, x) => a + (+(x && x.clicks) || 0), 0);
+    const clicks = Object.values(S.hbstats).reduce((a, x) => a + (+(x && x.clicks) || 0), 0);
     const newest = [...list].filter(d => d.plan.trial > 1).sort((a, b) => b.plan.trial - a.plan.trial).slice(0, 6);
     return `<div class="kpis">
         ${kpi('users', 'Dairies', list.length, '', 'dairies', 'all')}
@@ -318,32 +318,32 @@
   VIEWS.ads = () => {
     const a = S.pub.ads || {}, list = Object.entries(a.list || {}).map(([id, x]) => ({ id, ...x })).sort((p, q) => (p.order || 0) - (q.order || 0));
     const now = Date.now(), PLACE = { dairy: 'Dairy app', farmer: 'Farmer app', both: 'Both apps' };
-    return `<div class="card"><div class="tools" style="margin:0"><label class="switch"><input type="checkbox" data-act="adsOn"${a.on ? ' checked' : ''}>Show ads in the apps</label>
-        <span class="sp" style="flex:1"></span><button class="btn pri" data-act="editAd">${ic('plus')}New ad</button></div>
+    return `<div class="card"><div class="tools" style="margin:0"><label class="switch"><input type="checkbox" data-act="bnsOn"${a.on ? ' checked' : ''}>Show ads in the apps</label>
+        <span class="sp" style="flex:1"></span><button class="btn pri" data-act="editBn">${ic('plus')}New ad</button></div>
         <p class="note" style="margin-top:8px">Turn this off to hide every ad at once. Ads appear as a slider on the home screen, marked "AD". A tap opens the ad's website.</p></div>
-      ${list.length ? `<div class="adlist">${list.map(x => {
+      ${list.length ? `<div class="bnlist">${list.map(x => {
         const live = a.on && x.on && (!x.from || now >= x.from) && (!x.to || now <= x.to);
-        return `<div class="adcard"><div class="pic">${x.img ? `<img src="${h(x.img)}" alt="">` : ''}<span class="badge ${live ? 'good' : ''}">${live ? 'Showing' : !a.on ? 'All ads off' : x.on ? 'Outside its dates' : 'Off'}</span></div>
+        return `<div class="bncard"><div class="pic">${x.img ? `<img src="${h(x.img)}" alt="">` : ''}<span class="badge ${live ? 'good' : ''}">${live ? 'Showing' : !a.on ? 'All ads off' : x.on ? 'Outside its dates' : 'Off'}</span></div>
           <div class="body"><b>${h(x.title || 'Untitled ad')}</b><a href="${h(x.link)}" target="_blank" rel="noopener">${h(x.link)}</a>
-            <small class="note">${PLACE[x.place] || x.place} · ${x.from ? fmtDate(x.from) : 'now'} → ${x.to ? fmtDate(x.to) : 'no end'} · ${+((S.adstats[x.id] || {}).clicks) || 0} clicks</small>
-            <div class="btns"><label class="switch"><input type="checkbox" data-act="adOn" data-v="${h(x.id)}"${x.on ? ' checked' : ''}>On</label>
-              <span style="flex:1"></span><button class="btn sm" data-act="editAd" data-v="${h(x.id)}">Edit</button><button class="btn sm bad" data-act="delAd" data-v="${h(x.id)}">Delete</button></div></div></div>`;
+            <small class="note">${PLACE[x.place] || x.place} · ${x.from ? fmtDate(x.from) : 'now'} → ${x.to ? fmtDate(x.to) : 'no end'} · ${+((S.hbstats[x.id] || {}).clicks) || 0} clicks</small>
+            <div class="btns"><label class="switch"><input type="checkbox" data-act="bnOn" data-v="${h(x.id)}"${x.on ? ' checked' : ''}>On</label>
+              <span style="flex:1"></span><button class="btn sm" data-act="editBn" data-v="${h(x.id)}">Edit</button><button class="btn sm bad" data-act="delBn" data-v="${h(x.id)}">Delete</button></div></div></div>`;
       }).join('')}</div>` : '<div class="card empty">No ads yet. Add one with "New ad".</div>'}`;
   };
-  let adImg = '';
-  function adForm(id) {
+  let bnImg = '';
+  function bnForm(id) {
     const x = id ? ((S.pub.ads || {}).list || {})[id] || {} : { place: 'both', on: true, order: 1 };
-    adImg = x.img || '';
+    bnImg = x.img || '';
     showDialog(`<h2>${id ? 'Edit ad' : 'New ad'}</h2><div class="form" style="margin-top:12px">
-      <div class="preview" id="adPrev">${adImg ? `<img src="${adImg}" alt="">` : 'Picture: wide, 1200 × 500 is best'}</div>
-      <label class="f">Picture<input type="file" id="adFile" accept="image/png,image/jpeg,image/webp"></label>
-      <label class="f">Name (for you, and for screen readers)<input type="text" id="adTitle" maxlength="80" value="${h(x.title || '')}"></label>
-      <label class="f">Website it opens (https://…)<input type="url" id="adLink" value="${h(x.link || '')}" placeholder="https://"></label>
-      <div class="row"><label class="f">Show in<select id="adPlace">${[['both', 'Both apps'], ['dairy', 'Dairy app'], ['farmer', 'Farmer app']].map(([k, l]) => `<option value="${k}"${x.place === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
-        <label class="f">Order<input type="number" id="adOrder" value="${+x.order || 1}"></label></div>
-      <div class="row"><label class="f">From (optional)<input type="date" id="adFrom" value="${x.from ? isoDay(x.from) : ''}"></label>
-        <label class="f">Until (optional)<input type="date" id="adTo" value="${x.to ? isoDay(x.to) : ''}"></label></div>
-      <div class="btns"><button class="btn" data-close>Cancel</button><button class="btn pri" data-act="saveAd" data-v="${h(id || '')}">Save ad</button></div></div>`);
+      <div class="preview" id="bnPrev">${bnImg ? `<img src="${bnImg}" alt="">` : 'Picture: wide, 1200 × 500 is best'}</div>
+      <label class="f">Picture<input type="file" id="bnFile" accept="image/png,image/jpeg,image/webp"></label>
+      <label class="f">Name (for you, and for screen readers)<input type="text" id="bnTitle" maxlength="80" value="${h(x.title || '')}"></label>
+      <label class="f">Website it opens (https://…)<input type="url" id="bnLink" value="${h(x.link || '')}" placeholder="https://"></label>
+      <div class="row"><label class="f">Show in<select id="bnPlace">${[['both', 'Both apps'], ['dairy', 'Dairy app'], ['farmer', 'Farmer app']].map(([k, l]) => `<option value="${k}"${x.place === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label class="f">Order<input type="number" id="bnOrder" value="${+x.order || 1}"></label></div>
+      <div class="row"><label class="f">From (optional)<input type="date" id="bnFrom" value="${x.from ? isoDay(x.from) : ''}"></label>
+        <label class="f">Until (optional)<input type="date" id="bnTo" value="${x.to ? isoDay(x.to) : ''}"></label></div>
+      <div class="btns"><button class="btn" data-close>Cancel</button><button class="btn pri" data-act="saveBn" data-v="${h(id || '')}">Save ad</button></div></div>`);
   }
   function fitImage(file) {
     return new Promise((res, rej) => {
@@ -435,20 +435,20 @@
       ...Object.entries(S.coupons).map(([c, x]) => [codeShow(c), x.m, x.usedBy ? nameOf(x.usedBy) : '', x.usedBy ? (S.profiles[x.usedBy] || {}).email || '' : '', x.usedAt ? fmtDate(x.usedAt) : ''])])),
     copy: el => navigator.clipboard.writeText(el.dataset.v).then(() => toast('Copied'), () => toast('Could not copy', true)),
     delCode: el => ask('Delete this code?', `${codeShow(el.dataset.v)} will stop working.`, 'Delete', true).then(ok => ok && act(() => api('coupons/' + el.dataset.v, { method: 'DELETE' }), 'Code deleted')),
-    adsOn: el => act(() => api('pub/ads/on', { method: 'PUT', body: el.checked }), el.checked ? 'Ads are on' : 'All ads are off'),
-    adOn: el => act(() => api(`pub/ads/list/${el.dataset.v}/on`, { method: 'PUT', body: el.checked }), el.checked ? 'Ad is on' : 'Ad is off'),
-    editAd: el => adForm(el.dataset.v || ''),
-    saveAd: el => {
-      const link = $('#adLink').value.trim();
-      if (!adImg) return toast('Choose a picture', true);
+    bnsOn: el => act(() => api('pub/ads/on', { method: 'PUT', body: el.checked }), el.checked ? 'Ads are on' : 'All ads are off'),
+    bnOn: el => act(() => api(`pub/ads/list/${el.dataset.v}/on`, { method: 'PUT', body: el.checked }), el.checked ? 'Ad is on' : 'Ad is off'),
+    editBn: el => bnForm(el.dataset.v || ''),
+    saveBn: el => {
+      const link = $('#bnLink').value.trim();
+      if (!bnImg) return toast('Choose a picture', true);
       if (!/^https:\/\/[^\s"'<>]+\.[^\s"'<>]+$/.test(link)) return toast('The link must start with https://', true);
-      const id = el.dataset.v || 'ad' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-      const ad = { title: $('#adTitle').value.trim().slice(0, 80), img: adImg, link, place: $('#adPlace').value, order: +$('#adOrder').value || 0,
-        from: dayStart($('#adFrom').value) || null, to: dayEnd($('#adTo').value) || null, on: el.dataset.v ? !!(((S.pub.ads || {}).list || {})[id] || {}).on : true };
+      const id = el.dataset.v || 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      const ad = { title: $('#bnTitle').value.trim().slice(0, 80), img: bnImg, link, place: $('#bnPlace').value, order: +$('#bnOrder').value || 0,
+        from: dayStart($('#bnFrom').value) || null, to: dayEnd($('#bnTo').value) || null, on: el.dataset.v ? !!(((S.pub.ads || {}).list || {})[id] || {}).on : true };
       $('#dlg').close();
       return act(async () => { await api(`pub/ads/list/${id}`, { method: 'PUT', body: ad }); if (!(S.pub.ads || {}).on && !el.dataset.v) toast('Saved. Turn on "Show ads in the apps" to show it.'); }, 'Ad saved');
     },
-    delAd: el => ask('Delete this ad?', 'It disappears from all apps.', 'Delete', true).then(ok => ok && act(async () => { await api(`pub/ads/list/${el.dataset.v}`, { method: 'DELETE' }); await api(`adstats/${el.dataset.v}`, { method: 'DELETE' }); }, 'Ad deleted')),
+    delBn: el => ask('Delete this ad?', 'It disappears from all apps.', 'Delete', true).then(ok => ok && act(async () => { await api(`pub/ads/list/${el.dataset.v}`, { method: 'DELETE' }); await api(`hbstats/${el.dataset.v}`, { method: 'DELETE' }); }, 'Ad deleted')),
     sendNotice: () => {
       const title = $('#nTitle').value.trim(), body = $('#nBody').value.trim(), link = $('#nLink').value.trim(), to = $('#nTo').value;
       if (!title) return toast('Write a title', true);
@@ -477,8 +477,8 @@
     const el = e.target;
     if (el.matches('input[type=checkbox][data-act]')) return ACT[el.dataset.act](el);
     if (el.id === 'logMonth') { S.logMonth = el.value; S.logQ = ''; return loadLog(); }
-    if (el.id === 'adFile' && el.files[0]) {
-      try { adImg = await fitImage(el.files[0]); $('#adPrev').innerHTML = `<img src="${adImg}" alt="">`; }
+    if (el.id === 'bnFile' && el.files[0]) {
+      try { bnImg = await fitImage(el.files[0]); $('#bnPrev').innerHTML = `<img src="${bnImg}" alt="">`; }
       catch (err) { toast(err.message, true); }
     }
   });

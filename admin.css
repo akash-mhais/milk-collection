@@ -105,14 +105,14 @@ label.f input,label.f select,label.f textarea{width:100%;font-weight:500;color:v
 .kv dt{color:var(--muted)}.kv dd{margin:0;font-weight:600;min-width:0;word-break:break-word}
 
 /* ads */
-.adlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px}
-.adcard{background:var(--surface);border:1px solid var(--line);border-radius:18px;overflow:hidden;box-shadow:var(--shadow)}
-.adcard .pic{aspect-ratio:12/5;background:var(--sunken) center/cover no-repeat;position:relative}
-.adcard .pic img{width:100%;height:100%;object-fit:cover;display:block}
-.adcard .pic .badge{position:absolute;top:10px;left:10px}
-.adcard .body{padding:12px 14px;display:grid;gap:6px}
-.adcard .body b{font-family:var(--fh)}
-.adcard .body a{color:var(--accent);font-size:13px;word-break:break-all}
+.bnlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px}
+.bncard{background:var(--surface);border:1px solid var(--line);border-radius:18px;overflow:hidden;box-shadow:var(--shadow)}
+.bncard .pic{aspect-ratio:12/5;background:var(--sunken) center/cover no-repeat;position:relative}
+.bncard .pic img{width:100%;height:100%;object-fit:cover;display:block}
+.bncard .pic .badge{position:absolute;top:10px;left:10px}
+.bncard .body{padding:12px 14px;display:grid;gap:6px}
+.bncard .body b{font-family:var(--fh)}
+.bncard .body a{color:var(--accent);font-size:13px;word-break:break-all}
 .preview{aspect-ratio:12/5;border-radius:16px;background:var(--sunken);display:grid;place-items:center;overflow:hidden;color:var(--muted);font-size:13px}
 .preview img{width:100%;height:100%;object-fit:cover}
 .switch{display:inline-flex;align-items:center;gap:10px;cursor:pointer;font:600 14px var(--fh)}

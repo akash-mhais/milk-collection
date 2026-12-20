@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '10.1.3';
+const APP_VERSION = '10.1.4';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -830,7 +830,7 @@ VIEWS.home = () => {
     ${staff ? ov('flask', t('avgFat'), avgFat, sessName(sess)) : ov('banknote', t('totalPayableShort'), rs0(sum(due, 'net')), `${due.length} ${t('farmers')}`, '', ' data-act="tab" data-v="bills"')}
     ${ov('calendar', t('thisCycle'), `${fday(cf)} – ${fday(ct)}`, `${qtyf(cycleL)} L`)}
   </div>
-  ${Pub.adsHtml('dairy', 'adm')}
+  ${Pub.adsHtml('dairy', 'hbm')}
   <div class="dash"><div>
     <section class="shift"><h2>${ic(sess === 'M' ? 'sun' : 'moon')}${esc(t('shiftDetails'))}</h2><small>${esc(sessName(sess))} · ${esc(fday(td))}</small>
       <div class="sboxes"><div class="sbox">${ic('milk')}<div><span>${esc(t('totalMilk'))}</span><b class="num">${qtyf(sum(sl, 'qty'))} L</b></div></div>
@@ -849,7 +849,7 @@ VIEWS.home = () => {
       ${staff ? '' : qaBtn('truck', t('plantAcct'), ' data-act="page" data-v="plant"')}
       ${staff ? '' : qaBtn('chart-column', t('report'), ' data-act="page" data-v="report"')}
     </div>
-    ${Pub.adsHtml('dairy', 'add')}
+    ${Pub.adsHtml('dairy', 'hbd')}
   </div><div>
     <div class="card" id="pendCard"><div class="card-h"><h2>${esc(t('pending'))} · ${esc(sessName(sess))}</h2><span class="num">${pend.length}</span></div>${pendingHtml(pend, 8)}</div>
     <div class="card"><div class="card-h"><h2>${esc(t('last7'))}</h2></div>${chart(addDays(td, -6), td)}</div>

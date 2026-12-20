@@ -1,7 +1,7 @@
 /* Content the owner sends from the admin panel (admin.html): ads, notices, and the "new version ready" check.
    Shared by the dairy app (index.html) and the farmer app (farmer.html). Everything comes from the public
    "pub" branch of the database, which only admins can write. */
-const WEB_VERSION = '10.1.3';
+const WEB_VERSION = '10.1.4';
 const Pub = (() => {
   const KEY = 'milk.pub', SEEN = 'milk.seenNotices', FIRST = 'milk.firstRun';
   const cfg = typeof SYNC_CONFIG !== 'undefined' ? SYNC_CONFIG : {};
@@ -41,26 +41,26 @@ const Pub = (() => {
   function adsHtml(place, cls = '') {
     const l = ads(place);
     if (!l.length) return '';
-    return `<div class="adbox ${cls}"><div class="adtrack">${l.map(x => `<a class="adslide" href="${h(x.link)}" target="_blank" rel="noopener sponsored" data-ad="${h(x.id)}" aria-label="${h(x.title || 'Ad')}"><img src="${x.img}" alt="${h(x.title || '')}" loading="lazy" decoding="async"><span class="adtag">AD</span></a>`).join('')}</div>
-      ${l.length > 1 ? `<div class="addots">${l.map((x, i) => `<i${i ? '' : ' class="on"'}></i>`).join('')}</div>` : ''}</div>`;
+    return `<div class="hbx ${cls}"><div class="htrk">${l.map(x => `<a class="hsl" href="${h(x.link)}" target="_blank" rel="noopener" data-hb="${h(x.id)}" aria-label="${h(x.title || 'Offer')}"><img src="${x.img}" alt="${h(x.title || '')}" loading="lazy" decoding="async"><span class="htag">AD</span></a>`).join('')}</div>
+      ${l.length > 1 ? `<div class="hdots">${l.map((x, i) => `<i${i ? '' : ' class="on"'}></i>`).join('')}</div>` : ''}</div>`;
   }
   document.addEventListener('click', e => {
-    const a = e.target.closest && e.target.closest('a[data-ad]');
+    const a = e.target.closest && e.target.closest('a[data-hb]');
     if (!a || !base()) return;
-    const id = a.dataset.ad;
-    if (/^[A-Za-z0-9_-]{4,40}$/.test(id)) fetch(`${base()}/adstats/${id}/clicks.json${q}`, { method: 'PUT', body: JSON.stringify({ '.sv': { increment: 1 } }), keepalive: true }).catch(() => {});
+    const id = a.dataset.hb;
+    if (/^[A-Za-z0-9_-]{4,40}$/.test(id)) fetch(`${base()}/hbstats/${id}/clicks.json${q}`, { method: 'PUT', body: JSON.stringify({ '.sv': { increment: 1 } }), keepalive: true }).catch(() => {});
   });
   // slides move on their own every few seconds; the dots follow the slide on screen
   let touched = 0;
-  document.addEventListener('touchstart', e => { if (e.target.closest && e.target.closest('.adtrack')) touched = Date.now(); }, { passive: true });
+  document.addEventListener('touchstart', e => { if (e.target.closest && e.target.closest('.htrk')) touched = Date.now(); }, { passive: true });
   document.addEventListener('scroll', e => {
-    const tr = e.target; if (!tr.classList || !tr.classList.contains('adtrack')) return;
-    const i = Math.round(tr.scrollLeft / Math.max(1, tr.clientWidth)), dots = tr.parentElement.querySelectorAll('.addots i');
+    const tr = e.target; if (!tr.classList || !tr.classList.contains('htrk')) return;
+    const i = Math.round(tr.scrollLeft / Math.max(1, tr.clientWidth)), dots = tr.parentElement.querySelectorAll('.hdots i');
     dots.forEach((d, k) => d.classList.toggle('on', k === i));
   }, true);
   setInterval(() => {
     if (document.hidden || Date.now() - touched < 8000) return;
-    for (const tr of document.querySelectorAll('.adtrack')) {
+    for (const tr of document.querySelectorAll('.htrk')) {
       const n = tr.children.length; if (n < 2) continue;
       const i = Math.round(tr.scrollLeft / Math.max(1, tr.clientWidth));
       tr.scrollTo({ left: ((i + 1) % n) * tr.clientWidth, behavior: 'smooth' });

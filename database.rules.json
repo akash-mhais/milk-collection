@@ -65,7 +65,7 @@
       ".read": true,
       ".write": "auth != null && auth.token.email_verified === true && root.child('admins/' + auth.token.email.replace('.', ',')).val() === true"
     },
-    "adstats": {
+    "hbstats": {
       ".read": "auth != null && auth.token.email_verified === true && root.child('admins/' + auth.token.email.replace('.', ',')).val() === true",
       ".write": "auth != null && auth.token.email_verified === true && root.child('admins/' + auth.token.email.replace('.', ',')).val() === true",
       "$ad": {
