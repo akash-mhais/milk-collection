@@ -1125,6 +1125,11 @@ dialog #toast{position:fixed}
 .hist .hundo .btn{min-height:34px}
 #hList .sec-h:first-child{margin-top:4px}
 
+/* cut advance / feed inside the bill */
+.bvcuts{display:grid;gap:4px}
+.bvcuts .note{margin:0 0 4px}
+.bvcuts .advrow{margin:0}
+
 /* ---------- phones: everything fits the screen ---------- */
 .start .btn,.start-card .btn{max-width:100%;white-space:normal;height:auto;min-height:52px;padding-top:10px;padding-bottom:10px;line-height:1.25;text-align:center}
 .start-card{min-width:0;max-width:100%}

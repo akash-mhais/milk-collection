@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '9.9.0';
+const APP_VERSION = '9.9.1';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -264,7 +264,7 @@ function portalPayload(f) {
   const cycles = []; let p = cyclePeriod();
   for (let i = 0; i < 9; i++) {
     const b = billFor(f, p[0], p[1]);
-    if (b.pm.length || b.pt.length) cycles.push({ from: p[0], to: p[1], litres: b.litres, milk: b.milkAmt, bonus: b.bonus, ded: r2(b.ded + b.fcut + b.cut), paid: b.paid, opening: b.opening, net: b.net });
+    if (b.pm.length || b.pt.length) cycles.push({ from: p[0], to: p[1], litres: b.litres, milk: b.milkAmt, bonus: b.bonus, ded: r2(b.ded + b.fcut + b.cut), cut: b.cut, fcut: b.fcut, oded: b.ded, paid: b.paid, opening: b.opening, net: b.net });
     p = cyclePeriod(toDate(addDays(p[0], -1)));
   }
   return {
@@ -1024,8 +1024,11 @@ function farmerProfile(f) {
 function setCut(kind, fid, amt) {
   const [, cutT, prefix] = DUES[kind], id = `${prefix}${fid}-${ui.billFrom}`, cur = db.txns.find(x => x.id === id);
   const max = r2(dueLeft(kind, fid) + (cur ? num(cur.amount) : 0));
+  // the cut comes out of this bill's money only: never more than what this bill pays the farmer
+  const b = billFor(farmerById(fid), ui.billFrom, ui.billTo), room = r2(Math.max(0, b.net + b.paid + (cur ? num(cur.amount) : 0)));
   amt = r2(Math.max(0, amt));
   if (amt > max) { notify(`${t(kind === 'adv' ? 'cutMax' : 'cutMaxFeed')} ${money(max)}`, 'error'); amt = max; }
+  if (amt > room) { notify(`${t('cutMaxBill')} ${money(room)}`, 'error'); amt = room; }
   const before = slim(cur);
   if (!amt) { db.txns = db.txns.filter(x => x.id !== id); if (cur) logChange('delete', 'txn', recLine('txn', cur), { coll: 'txns', ref: id, before }); }
   else if (cur) { if (num(cur.amount) !== amt) { cur.amount = amt; cur.date = payDate(); logChange('edit', 'txn', `${recLine('txn', before)}  →  ${recLine('txn', cur)}`, { coll: 'txns', ref: id, before, after: slim(cur) }); } }
@@ -1511,7 +1514,7 @@ function billHtml(b, from, to, part) {
 }
 
 /** On-screen bill: same figures as the printed bill, in the app's card layout. */
-function billView(b, from, to) {
+function billView(b, from, to, cuts = false) {
   const f = b.f, ms = b.pm, days = new Set(ms.map(m => m.date)).size;
   const wavg = k => { const r = ms.filter(m => num(m[k]) > 0), w = sum(r, 'qty'); return w ? (r.reduce((x, m) => x + num(m[k]) * num(m.qty), 0) / w).toFixed(1) : '–'; };
   const st = b.net > 0 ? `<span class="badge line warn">${esc(t('due'))}</span>` : b.net < 0 ? `<span class="badge neg">${esc(t('farmerOwes'))}</span>` : `<span class="badge">${esc(t('paid'))}</span>`;
@@ -1535,6 +1538,7 @@ function billView(b, from, to) {
       <li class="tot"><span class="grow">${esc(t(b.net < 0 ? 'farmerOwes' : 'netPayable'))}</span><b class="num">${money(Math.abs(b.net))}</b></li>
       ${b.advLeft > 0 || b.adv ? row('hand-coins', t('advLeft'), money(b.advLeft)) : ''}
       ${b.feedLeft > 0 || b.feed ? row('leaf', t('feedLeft'), money(b.feedLeft)) : ''}</ul></div>
+    ${cuts && !isStaff() && (cutRow('adv', b) || cutRow('feed', b)) ? `${secH(t('cutFromBill'))}<div class="card bvcuts"><p class="note">${esc(t('cutFromBillNote'))}</p>${cutRow('adv', b)}${cutRow('feed', b)}</div>` : ''}
     ${pt.length ? `${secH(t('billDeductions'), `<span class="badge">${pt.length}</span>`)}<div class="card flush"><ul class="list">${pt.map(x => `<li><div class="grow"><b>${esc(t('s_' + x.type))}</b><small>${esc(fday(x.date))}${x.note ? ' · ' + esc(x.note) : ''}</small></div><div class="amt num${x.type === 'bonus' ? '' : ' neg'}">${x.type === 'bonus' ? '+' : '−'}${money(x.amount)}</div></li>`).join('')}</ul></div>` : ''}
     ${secH(t('dailyMilk'), `<span class="badge line">${esc(t('fat'))} ${wavg('fat')} · ${esc(t('snf'))} ${wavg('snf')}</span>`)}
     <div class="card flush bvtable">${billHtml(b, from, to, 'muster')}</div></div>`;
@@ -1562,6 +1566,7 @@ function openForm(kind, rec = {}) {
     if (ty === 'photo') return `<div class="lab"><span>${esc(t(lab))}</span><div class="photo-row"><span id="phPrev">${avatar({ name: d.name, photo: v, type: d.type })}</span>
       <input type="hidden" name="photo" value="${esc(v)}"><button type="button" class="btn btn-sm" data-act="photoPick">${ic('upload')}${esc(t('addPhoto'))}</button>
       <button type="button" class="btn btn-sm btn-danger" data-act="photoClear" aria-label="${esc(t('removePhoto'))}">${ic('trash-2')}</button></div></div>`;
+    if (ty === 'select' && kind === 'txn' && k === 'type' && !['advcut', 'feedcut'].includes(v)) opts = opts.filter(o => o !== 'advcut' && o !== 'feedcut');   // cuts are made on the bill
     if (ty === 'select') return `<label>${esc(t(lab))}<select name="${k}">${opts.map(o => `<option value="${o}"${o === v ? ' selected' : ''}>${esc(t(pre + o))}</option>`).join('')}</select></label>`;
     if (ty === 'farmer') return `<label>${esc(t(lab))}<select name="${k}">${farmerOptions(v)}</select></label>`;
     if (ty === 'email') return `<label>${esc(t(lab))}<input name="${k}" type="email" inputmode="email" autocapitalize="none" spellcheck="false" maxlength="120" value="${esc(v)}" placeholder="name@gmail.com"></label>`;
@@ -1783,7 +1788,7 @@ const ACT = {
   },
   viewBill: d => {
     const b = billFor(farmerById(d.id), ui.billFrom, ui.billTo);
-    openDlg(sheetHead(esc(t('bill'))) + billView(b, ui.billFrom, ui.billTo) + `<div class="bvacts">
+    openDlg(sheetHead(esc(t('bill'))) + billView(b, ui.billFrom, ui.billTo, true) + `<div class="bvacts">
       ${b.net > 0 && b.f.upi ? `<a class="btn" href="upi://pay?pa=${encodeURIComponent(b.f.upi)}&amp;pn=${encodeURIComponent(b.f.name)}&amp;am=${b.net.toFixed(2)}&amp;cu=INR">${ic('banknote')}${esc(t('payUpi'))}</a>` : ''}
       <button class="btn" data-act="printBill" data-id="${d.id}">${ic('printer')}${esc(t('print'))}</button>
       ${btNative() ? `<button class="btn" data-act="btBill" data-id="${d.id}">${ic('bluetooth')}${esc(t('btPrintBtn'))}</button>` : ''}
@@ -1797,7 +1802,7 @@ const ACT = {
   csv: d => {
     const name = id => farmerById(id)?.name ?? '', code = id => farmerById(id)?.code ?? '';
     if (d.v === 'milk') csv([['Date', 'Session', 'Code', 'Farmer', 'Litres', 'Fat', 'SNF', 'Rate', 'Amount'], ...[...db.milk].sort(byDate).map(m => [m.date, m.session === 'M' ? 'Morning' : 'Evening', code(m.farmer), name(m.farmer), m.qty, m.fat, m.snf, m.rate, m.amount])], 'milk-entries.csv');
-    if (d.v === 'bal') csv([['Code', 'Name', 'Phone', 'Village', 'Milk type', 'Total litres', 'Milk amount', 'Feed+deductions+advance cut', 'Paid', 'Balance payable'], ...[...db.farmers].sort(codeSort).map(f => { const ms = db.milk.filter(m => m.farmer === f.id), ts = db.txns.filter(x => x.farmer === f.id); return [f.code, f.name, f.phone, f.village, f.type, sum(ms, 'qty'), sum(ms, 'amount'), sum(ts.filter(x => ['deduction', 'feedcut', 'advcut'].includes(x.type)), 'amount'), sum(ts.filter(x => x.type === 'payment'), 'amount'), balance(f.id)]; })], 'farmer-balances.csv');
+    if (d.v === 'bal') csv([['Code', 'Name', 'Phone', 'Village', 'Milk type', 'Total litres', 'Milk amount', 'Advance given', 'Advance cut', 'Advance due', 'Feed given', 'Feed cut', 'Feed due', 'Other deductions', 'Paid', 'Balance payable'], ...[...db.farmers].sort(codeSort).map(f => { const ms = db.milk.filter(m => m.farmer === f.id), ts = db.txns.filter(x => x.farmer === f.id); return [f.code, f.name, f.phone, f.village, f.type, sum(ms, 'qty'), sum(ms, 'amount'), ...['advance', 'advcut'].map(k => sum(ts.filter(x => x.type === k), 'amount')), advLeft(f.id), ...['feed', 'feedcut'].map(k => sum(ts.filter(x => x.type === k), 'amount')), feedLeft(f.id), sum(ts.filter(x => x.type === 'deduction'), 'amount'), sum(ts.filter(x => x.type === 'payment'), 'amount'), balance(f.id)]; })], 'farmer-balances.csv');
     if (d.v === 'exp') csv([['Date', 'Category', 'Note', 'Amount'], ...db.expenses.map(e => [e.date, e.category, e.note, e.amount])], 'expenses.csv');
     if (d.v === 'sales') csv([['Date', 'Buyer', 'Litres', 'Rate', 'Amount', 'Note'], ...db.sales.map(s => [s.date, s.buyer, s.qty, s.rate, s.amount, s.note])], 'milk-sales.csv');
   },
@@ -2002,19 +2007,19 @@ const ACT = {
   },
   printYear: () => {
     const f = farmerById(ui.farmer), d = new Date(), y0 = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
-    const mf = new Intl.DateTimeFormat(locale(), { month: 'short', year: 'numeric' }), n = v => r2(v).toFixed(2), tot = { l: 0, a: 0, d: 0, p: 0, b: 0 };
+    const mf = new Intl.DateTimeFormat(locale(), { month: 'short', year: 'numeric' }), n = v => r2(v).toFixed(2), tot = { l: 0, a: 0, c: 0, f: 0, d: 0, p: 0, b: 0 };
     const rows = Array.from({ length: 12 }, (_, i) => {
       const a = ymd(new Date(y0, 3 + i, 1)), z = ymd(new Date(y0, 4 + i, 0));
       const ms = db.milk.filter(x => x.farmer === f.id && x.date >= a && x.date <= z), ts = db.txns.filter(x => x.farmer === f.id && x.date >= a && x.date <= z);
       const w = k => { const r = ms.filter(m => num(m[k]) > 0), q = sum(r, 'qty'); return q ? (r.reduce((s, m) => s + num(m[k]) * num(m.qty), 0) / q).toFixed(1) : ''; };
-      const r = { l: sum(ms, 'qty'), a: sum(ms, 'amount'), d: sum(ts.filter(x => x.type === 'advance' || x.type === 'deduction'), 'amount'), p: sum(ts.filter(x => x.type === 'payment'), 'amount'), b: sum(ts.filter(x => x.type === 'bonus'), 'amount') };
+      const r = { l: sum(ms, 'qty'), a: sum(ms, 'amount'), c: sum(ts.filter(x => x.type === 'advcut'), 'amount'), f: sum(ts.filter(x => x.type === 'feedcut'), 'amount'), d: sum(ts.filter(x => x.type === 'deduction'), 'amount'), p: sum(ts.filter(x => x.type === 'payment'), 'amount'), b: sum(ts.filter(x => x.type === 'bonus'), 'amount') };
       for (const k in tot) tot[k] += r[k];
-      return `<tr><td class="d">${esc(mf.format(new Date(y0, 3 + i, 1)))}</td><td>${r.l ? qtyf(r.l) : ''}</td><td>${w('fat')}</td><td>${w('snf')}</td><td class="e">${r.a ? n(r.a) : ''}</td><td>${r.b ? n(r.b) : ''}</td><td>${r.d ? n(r.d) : ''}</td><td>${r.p ? n(r.p) : ''}</td></tr>`;
+      return `<tr><td class="d">${esc(mf.format(new Date(y0, 3 + i, 1)))}</td><td>${r.l ? qtyf(r.l) : ''}</td><td>${w('fat')}</td><td>${w('snf')}</td><td class="e">${r.a ? n(r.a) : ''}</td><td>${r.b ? n(r.b) : ''}</td><td>${r.c ? n(r.c) : ''}</td><td>${r.f ? n(r.f) : ''}</td><td>${r.d ? n(r.d) : ''}</td><td>${r.p ? n(r.p) : ''}</td></tr>`;
     }).join('');
     printHtml(`<div class="billdoc bill"><div class="bill-head"><div><h3>${esc(db.settings.dairyName || t('app'))}</h3><span>${esc(t('yearStatement'))}</span></div><div class="r"><b>${y0}–${String(y0 + 1).slice(2)}</b><span>${esc(t('billDate'))}: ${esc(fdate(today()))}</span></div></div>
       <div class="bill-party"><span class="lbl">${esc(t('farmer'))}</span><b>${esc(f.code)} · ${esc(f.name)}</b><span>${esc([f.village, f.phone, t(f.type || 'cow')].filter(Boolean).join(' · '))}</span></div>
-      <table class="muster"><thead><tr><th class="d">${esc(t('period'))}</th><th>${esc(t('litres'))}</th><th>${esc(t('fat'))}</th><th>${esc(t('snf'))}</th><th class="e">${esc(t('milkAmt'))}</th><th>${esc(t('bonus'))}</th><th>${esc(t('deductions'))}</th><th>${esc(t('paid'))}</th></tr></thead>
-      <tbody>${rows}</tbody><tfoot><tr><td class="d">${esc(t('total'))}</td><td>${qtyf(tot.l)}</td><td></td><td></td><td class="e">${n(tot.a)}</td><td>${n(tot.b)}</td><td>${n(tot.d)}</td><td>${n(tot.p)}</td></tr></tfoot></table>
+      <table class="muster"><thead><tr><th class="d">${esc(t('period'))}</th><th>${esc(t('litres'))}</th><th>${esc(t('fat'))}</th><th>${esc(t('snf'))}</th><th class="e">${esc(t('milkAmt'))}</th><th>${esc(t('bonus'))}</th><th>${esc(t('s_advcut'))}</th><th>${esc(t('s_feedcut'))}</th><th>${esc(t('s_deduction'))}</th><th>${esc(t('paid'))}</th></tr></thead>
+      <tbody>${rows}</tbody><tfoot><tr><td class="d">${esc(t('total'))}</td><td>${qtyf(tot.l)}</td><td></td><td></td><td class="e">${n(tot.a)}</td><td>${n(tot.b)}</td><td>${n(tot.c)}</td><td>${n(tot.f)}</td><td>${n(tot.d)}</td><td>${n(tot.p)}</td></tr></tfoot></table>
       <div class="bill-sign"><span>${esc(t('farmerSign'))}</span><span>${esc(t('dairySign'))}</span></div></div>`);
   },
   lockSave: async () => {
@@ -2079,7 +2084,11 @@ document.addEventListener('change', e => {
   else if (id === 'nFrom' || id === 'nTo') { if (v) { ui[id === 'nFrom' ? 'bonFrom' : 'bonTo'] = v; render(); } }
   else if (id === 'rFrom' || id === 'rTo') { if (v) { ui[id === 'rFrom' ? 'repFrom' : 'repTo'] = v; render(); } }
   else if (e.target.matches('[data-rate]')) rateExamples();
-  else if (e.target.matches('.cut')) setCut(e.target.dataset.kind, e.target.dataset.cut, num(v));
+  else if (e.target.matches('.cut')) {
+    const fid = e.target.dataset.cut, inBill = !!e.target.closest('#dlg');
+    setCut(e.target.dataset.kind, fid, num(v));
+    if (inBill) { const d = $('#dlg'), sc = d.scrollTop; ACT.viewBill({ id: fid }); d.scrollTop = sc; }
+  }
   else if (id === 'sHaptic') { try { localStorage.setItem(HAPTIC_KEY, e.target.checked ? 'on' : 'off'); } catch { /* private mode */ } notify(t(e.target.checked ? 'hapticsOnMsg' : 'hapticsOffMsg')); }
   else if (id === 'btW') btSet('btWidth', v);
   else if (id === 'btAutoSel') btSet('btAuto', v);
