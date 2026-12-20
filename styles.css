@@ -954,6 +954,7 @@ body{padding-bottom:calc(70px + 28px + env(safe-area-inset-bottom))}
 .photo-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .acsum{display:flex;align-items:center;gap:12px;margin:0 0 12px;padding:14px;border:1px solid var(--line);border-radius:20px;background:var(--surface);box-shadow:var(--shadow)}
 .acsum .stat-ic{flex:none;width:46px;height:46px;margin:0}
+.acsum span.stat-ic{display:grid;place-items:center;font-size:inherit}
 .acsum>div{flex:1;min-width:0}
 .acsum span{display:block;font-size:13px;color:var(--muted)}
 .acsum b{display:block;font:800 22px/1.2 var(--fh);color:var(--ink);overflow-wrap:anywhere}
@@ -1168,6 +1169,9 @@ dialog #toast{position:fixed}
 .updbar>span{flex:1;min-width:0}
 @media (min-width:960px){.updbar{bottom:24px}}
 
+/* icon badges always keep their icon in the middle, whatever card they sit in */
+.stat-ic.stat-ic,.hic.hic{display:grid;place-items:center}
+.stat-ic>.ic,.hic>.ic{margin:0}
 /* ---------- phones: everything fits the screen ---------- */
 .start .btn,.start-card .btn{max-width:100%;white-space:normal;height:auto;min-height:52px;padding-top:10px;padding-bottom:10px;line-height:1.25;text-align:center}
 .start-card{min-width:0;max-width:100%}
