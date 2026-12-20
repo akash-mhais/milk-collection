@@ -1218,6 +1218,28 @@ img,svg,video,canvas{max-width:100%}
   .chip:hover{background:var(--line2)}
 }
 
+/* computer screens: solid top bar so the page never shows through it; side menu fits the window height */
+@media (min-width:960px){
+  #top{background:var(--bg);box-shadow:0 1px 0 var(--line)}
+  #nav{overflow-y:auto;overflow-x:hidden;scrollbar-width:none;gap:2px!important;padding-top:14px;padding-bottom:12px}
+  #nav::-webkit-scrollbar{display:none}
+  #nav .brand{flex:none;padding-bottom:10px!important}
+  #nav button{flex:0 1 44px;min-height:30px!important;max-height:44px}
+  #nav .grp{flex:0 1 auto;min-height:0}
+  :root{--side-w:272px}
+  #nav button{gap:10px!important}
+  #nav .side span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+}
+@media (min-width:960px) and (max-height:820px){
+  #nav .grp{margin-top:4px!important;margin-bottom:0!important;padding-top:2px!important;padding-bottom:2px!important}
+  #nav .brand{padding-bottom:4px!important}
+}
+
+@media (min-width:960px) and (max-height:680px){
+  #nav button{min-height:27px!important;font-size:14px!important}
+  #nav button .ic{width:20px!important;height:20px!important}
+  #nav .brand .logo{width:32px;height:32px}
+}
 @media print{
   @page{size:A4;margin:11mm}
   :root,:root[data-theme]{--ink:#000;--ink2:#000;--muted:#333;--line:#999;--line2:#444;--sunken:#ececec;--surface:#fff;--bg:#fff;--neg:#000;--pos:#000;--accent:#000;color-scheme:light}
