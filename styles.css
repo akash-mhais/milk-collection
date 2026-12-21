@@ -1241,8 +1241,8 @@ dialog #toast{position:fixed}
   .mh-pend li{display:flex;align-items:center;gap:4px;padding:6px 0;border-top:1px solid var(--line)}
   .mh-pend li:first-child{border-top:0}
   .mh-pf{display:flex;align-items:center;gap:7px;flex:1;min-width:0;background:none;border:0;padding:0;text-align:left;color:var(--ink);font:inherit}
-  .mh-pf .avatar{min-width:30px;width:30px;height:30px;font-size:11px}
-  .mh-pf span{display:flex;flex-direction:column;min-width:0;line-height:1.2}
+  .mh-pf .avatar{display:grid;place-items:center;flex:none;min-width:32px;width:32px;height:32px;padding:0;font-size:11.5px;line-height:1}
+  .mh-pf>span:not(.avatar){display:flex;flex-direction:column;min-width:0;line-height:1.2}
   .mh-pf b{font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .mh-pf small{font-size:10.5px;color:var(--muted)}
   .mh-rm{display:grid;place-items:center;width:28px;height:28px;flex:none;border-radius:9px;border:0;background:var(--warn-soft);color:var(--warn)}
@@ -1260,7 +1260,7 @@ dialog #toast{position:fixed}
   .mh-rec{list-style:none;margin:0;padding:0}
   .mh-rec li{display:flex;gap:7px;align-items:flex-start;padding:5px 0;cursor:pointer}
   .mh-rec li>i{width:7px;height:7px;flex:none;border-radius:50%;background:var(--accent);margin-top:5px}
-  .mh-rec span{display:flex;flex-direction:column;min-width:0;line-height:1.25}
+  .mh-rec li>span{display:flex;flex-direction:column;min-width:0;line-height:1.25}
   .mh-rec b{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .mh-rec small{font-size:10px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .mh-none{font-size:11.5px;color:var(--muted)}
