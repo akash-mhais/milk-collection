@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '10.2.4';
+const APP_VERSION = '10.2.5';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -763,6 +763,7 @@ function navTrack() {
       try { history.pushState({ milk: 1 }, ''); } catch (e) { /* file:// or sandbox */ }
     }
     pageAnim(back ? 'back' : 'fwd');
+    if (navLast.split('|')[0] !== ui.tab) { const n = $('#nav'); n.classList.add('nav-pop'); clearTimeout(navTrack.t); navTrack.t = setTimeout(() => n.classList.remove('nav-pop'), 350); }
   }
   navLast = k;
   navSnap = { tab: ui.tab, sub: ui.sub, acct: ui.acct, farmer: ui.farmer, fTab: ui.fTab, y: 0 };
@@ -1806,7 +1807,7 @@ const ACT = {
   homePend: () => $('#pendCard')?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
   billPreset: d => { [ui.billFrom, ui.billTo] = billPresets()[d.v]; render(); },
   day: d => { const n = addDays(ui.date, +d.v); if (n > today()) return; ui.date = n; ui.editMilk = null; render(); },
-  toggleTheme: () => { db.settings.theme = applyTheme() ? 'light' : 'dark'; save(); },
+  toggleTheme: () => { themeFade(); db.settings.theme = applyTheme() ? 'light' : 'dark'; save(); },
   addBonus: async () => {
     const rows = bonusRows().filter(x => x.amt > 0);
     if (!rows.length || !await ask({ title: t('addBonus'), text: `${t('bonusConfirm')} ${rows.length} · ${money(sum(rows, 'amt'))}`, ok: t('addBonus') })) return;
@@ -1934,8 +1935,10 @@ const ACT = {
       m = { id: uid(), ...rec }; db.milk.push(m);
       if (m.date < addDays(today(), -1)) logChange('add', 'milk', `${t('addedLate')} · ${milkLine(m)}`, { coll: 'milk', ref: m.id, after: slim(m) });   // entry for an older day
     }
+    const typing = KP_ORDER.includes(document.activeElement?.id);   // saved with the keyboard's Done key
     ui.editMilk = null; ui.rateTouched = false; ui.lastSlip = m.id; ui.kp = 'eCode';
     save();
+    if (typing && ui.tab === 'entry') $('#eCode')?.focus();             // keep the keyboard up for the next farmer
     notify(`${farmerById(m.farmer)?.name} · ${qtyf(m.qty)} L · ${money(m.amount)}`, 'ok', t(db.settings.slipVia === 'sms' ? 'smsSlip' : 'sendSlip'), 'waSlip');
     if (btNative() && btGet('btAuto') === '1' && btPrinter()) ACT.btPrint({ quiet: true });
   },
@@ -2294,6 +2297,36 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('focusin', e => { if (KP_ORDER.includes(e.target.id)) { ui.kp = e.target.id; kpMark(); } });
 // On the entry form, Enter moves to the next field and saves from the rate field.
+/* ---------- small touches that make the app feel smoother ---------- */
+// Colours fade instead of flashing when switching light/dark.
+function themeFade() {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  document.documentElement.classList.add('theme-fade');
+  clearTimeout(themeFade.t); themeFade.t = setTimeout(() => document.documentElement.classList.remove('theme-fade'), 400);
+}
+// Tapping a number box selects what is in it, so typing replaces the old value.
+document.addEventListener('focusin', e => {
+  const el = e.target;
+  if (el.tagName === 'INPUT' && (el.type === 'number' || /^(decimal|numeric)$/.test(el.inputMode)) && el.value) setTimeout(() => { try { el.select(); } catch (er) { /* number inputs on some browsers */ } }, 0);
+});
+// Phone keyboard open: hide the bottom bar and keep the box you are typing in in view.
+if (window.visualViewport && matchMedia('(pointer:coarse)').matches) {
+  const full = () => Math.max(window.innerHeight, document.documentElement.clientHeight);
+  let base = full();
+  const onVV = () => {
+    const open = base - visualViewport.height > 150 && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
+    document.body.classList.toggle('kb', open);
+    if (!open) base = Math.max(base, full());
+  };
+  visualViewport.addEventListener('resize', onVV);
+  window.addEventListener('orientationchange', () => setTimeout(() => { base = full(); }, 400));
+  document.addEventListener('focusin', e => {
+    const el = e.target;
+    if (!/^(INPUT|TEXTAREA)$/.test(el.tagName) || el.closest('dialog')) return;
+    setTimeout(() => { const r = el.getBoundingClientRect(); if (r.bottom > visualViewport.height - 12 || r.top < 70) el.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, 320);
+  });
+  document.addEventListener('focusout', () => setTimeout(onVV, 50));
+}
 document.addEventListener('keydown', e => {
   if (e.key !== 'Enter') return;
   if (e.target.id === 'gV') { e.preventDefault(); return $('[data-act=gridSet]').click(); }

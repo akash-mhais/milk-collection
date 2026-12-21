@@ -1288,6 +1288,30 @@ dialog #toast{position:fixed}
 #view.pg-back>:not(.fab):not(.updbar){animation:pgBack .24s var(--ease) backwards}
 @media (prefers-reduced-motion:reduce){#view.pg-fwd>*,#view.pg-back>*{animation:none}}
 
+/* ---------- feel: taps, sheets, keyboard (v10.2.5) ---------- */
+button,a,input,select,label,[data-act]{touch-action:manipulation}
+.mh-q,.mh-t,.mh-sh,.mh-pf,.mh-rm,.mh-more,.mh-ib,.ov,.qa2,.chip,.tile,.role,.stat,.btn,.list li.tap,.brow,.mh-rec li{
+  transition:transform .14s var(--ease),background-color .15s,box-shadow .15s}
+.mh-q:active,.mh-t:active,.mh-sh:active,.mh-ib:active,.mh-rm:active,button.ov:active,.qa2:active,.tile:active,.role:active,.stat:active{transform:scale(.96)}
+.mh-pf:active,.mh-rec li:active,.list li.tap:active,.brow:active{transform:scale(.985)}
+.chip:active{transform:scale(.95)}
+@keyframes navPop{0%{transform:scale(.8)}60%{transform:scale(1.08)}100%{transform:none}}
+#nav.nav-pop button.on .ic{animation:navPop .3s var(--ease)}
+.sheet,#dlg{overscroll-behavior:contain}
+html.theme-fade,html.theme-fade *{transition:background-color .3s ease,color .3s ease,border-color .3s ease,fill .3s ease!important}
+@keyframes toastIn{from{opacity:0;transform:translateY(-10px) scale(.98)}to{opacity:1;transform:none}}
+#toast{animation:toastIn .2s var(--ease)}
+@media (max-width:959px){
+  body:has(dialog[open]){overflow:hidden}
+  body.kb #nav{display:none}
+  body.kb{padding-bottom:16px}
+  body.kb .fab,body.kb .updbar{display:none}
+}
+@media (prefers-reduced-motion:reduce){
+  #nav button.on .ic,#toast{animation:none}
+  .mh-q,.mh-t,.mh-sh,.mh-pf,.ov,.qa2,.chip,.tile,.role,.stat,.btn,.list li.tap,.brow,.mh-rec li{transition:none}
+}
+
 /* ---------- phones: everything fits the screen ---------- */
 .start .btn,.start-card .btn{max-width:100%;white-space:normal;height:auto;min-height:52px;padding-top:10px;padding-bottom:10px;line-height:1.25;text-align:center}
 .start-card{min-width:0;max-width:100%}
