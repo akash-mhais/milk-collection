@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '10.2.0';
+const APP_VERSION = '10.2.1';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -925,7 +925,7 @@ VIEWS.home = () => {
 
 // On touch screens milk entry uses its own number keypad, so the phone keyboard never covers the form.
 const KP_ORDER = ['eCode', 'eQty', 'eFat', 'eSnf', 'eRate'];
-const kpOn = () => matchMedia('(pointer:coarse)').matches;
+const kpOn = () => false;   // the phone's own keyboard is used for milk entry (custom keypad turned off at the user's request)
 const kpCode = () => kpOn() && db.farmers.every(f => /^\d+$/.test(String(f.code)));
 function kpMark() {
   if (!kpOn() || !$('#eCode')) return;
