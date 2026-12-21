@@ -453,6 +453,6 @@ const Sync = (() => {
     setInterval(() => { if (!document.hidden && auth) { if (pendingRender && !busyTyping()) render(); run(false); } }, 120000);
   }
 
-  return { uid: () => auth && auth.uid, plan, redeem, deleteAccount, copies, copy, configured, signedIn, emailIn, emailUp, google, phoneSend, phoneVerify, sendReset, signOut, reset, authMsg, run, touch, start, paint, statusText,
+  return { uid: () => auth && auth.uid, who: () => (user && user.displayName) || '', plan, redeem, deleteAccount, copies, copy, configured, signedIn, emailIn, emailUp, google, phoneSend, phoneVerify, sendReset, signOut, reset, authMsg, run, touch, start, paint, statusText,
     phoneOn: () => !!cfg.phone, email: () => auth && auth.label };
 })();

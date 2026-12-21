@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '10.1.4';
+const APP_VERSION = '10.2.0';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -387,7 +387,7 @@ const pinHash = async p => [...new Uint8Array(await crypto.subtle.digest('SHA-25
 const isStaff = () => ui.role === 'staff';
 const STAFF_TABS = ['home', 'entry', 'farmers'];
 // What a staff PIN may do: take milk entries and look up farmers. Everything about money and settings stays with the owner.
-const STAFF_OK = new Set(['homePend', 'showMore', 'tab', 'session', 'day', 'picker', 'pick', 'saveMilk', 'editMilk', 'openMilk', 'cancelEdit', 'addFarmer', 'closeDlg', 'passbook', 'farmerBack',
+const STAFF_OK = new Set(['homePend', 'remind', 'showMore', 'tab', 'session', 'day', 'picker', 'pick', 'saveMilk', 'editMilk', 'openMilk', 'cancelEdit', 'addFarmer', 'closeDlg', 'passbook', 'farmerBack',
   'fp', 'toggleTheme', 'waSlip', 'shiftPrint', 'shiftShare', 'lockNow', 'photoPick', 'photoClear', 'fFilter', 'btPrint', 'kp', 'homeShift', 'btShift', 'btUse', 'btChoose', 'btOpenSettings']);
 let hiddenAt = 0;
 function showLock(msg = '') {
@@ -802,6 +802,69 @@ const backupNotice = () => backupStale() ? `<div class="notice">${ic('triangle-a
 const TABS = [['home', 'house'], ['entry', 'plus'], ['farmers', 'users'], ['bills', 'receipt-text'], ['more', 'dots-three']];
 const VIEWS = {};
 
+/* Phone home: greeting, today's overview, then not-yet-poured / last 7 days / recent / quick tiles side by side. */
+function phoneHome({ td, tl, yl, sess, active, staff, pend, cf, ct, diff, farmersIn }) {
+  const h = new Date().getHours(), greet = t(h < 12 ? 'goodMorning' : h < 17 ? 'goodAfternoon' : 'goodEvening');
+  const who = (Sync.who?.() || '').trim().split(/\s+/)[0], dairy = db.settings.dairyName || t('app');
+  const face = hasLogo() ? `<img class="mh-av" src="${esc(db.settings.logo)}" alt="">` : `<span class="mh-av" aria-hidden="true">${esc(initials(who || dairy))}</span>`;
+  const tot = sum(tl, 'qty'), ql = q => new Intl.NumberFormat(locale(), { maximumFractionDigits: q >= 100 ? 0 : 1 }).format(q);
+  const pct = sum(yl, 'qty') ? Math.round(diff / sum(yl, 'qty') * 100) : null;
+  const shiftBox = s => {
+    const l = tl.filter(m => m.session === s), n = farmersIn(l), later = s === 'E' && sess === 'M';
+    const st = n ? (s !== sess && !later ? 'done' : 'live') : 'wait';
+    const lbl = { done: t('completed'), live: t('inProgress'), wait: t('notStarted') }[st];
+    return `<div class="mh-sb ${s === 'M' ? 'm' : 'e'}${s === sess ? ' now' : ''}"><div><span><i class="mh-si">${ic(s === 'M' ? 'sun' : 'moon')}</i>${esc(sessName(s))}</span><b class="num">${ql(sum(l, 'qty'))} L</b><small class="${st}">${st === 'done' ? ic('check') : ''}${esc(lbl)}</small></div></div>`;
+  };
+  const days = Math.round((toDate(ct) - toDate(cf)) / 864e5) + 1, gone = Math.round((toDate(td) - toDate(cf)) / 864e5) + 1;
+  const left = Math.max(0, days - gone);
+  const week = []; for (let i = 6; i >= 0; i--) { const d = addDays(td, -i); week.push({ d, q: sum(db.milk.filter(m => m.date === d), 'qty') }); }
+  const wmax = Math.max(1, ...week.map(x => x.q)), wd = new Intl.DateTimeFormat(locale(), { weekday: 'narrow' });
+  const wavg = week.reduce((a, x) => a + x.q, 0) / 7;
+  const recent = db.milk.slice(-3).reverse();
+  const tile = (icon, label, go, cls = '') => `<button class="mh-q${cls}"${go}><span>${ic(icon)}</span><b>${esc(label)}</b></button>`;
+  return `<div class="mh">
+  <div class="mh-hi">${face}<div class="grow"><small>${esc(greet)}</small><b>${esc(t('namaste'))}${who ? ', ' + esc(who) : ''}</b><span>${esc(dairy)}</span></div>
+    <button class="mh-ib" data-act="tab" data-v="more" aria-label="${esc(t('more'))}">${ic('squares-four')}</button></div>
+  ${backupNotice()}${signInNotice()}
+  <section class="mh-ov">
+    <div class="mh-oh">${ic('calendar-dots')}<div><b>${esc(t('todayOverview'))}</b><small>${esc(fdate(td))}</small></div></div>
+    <div class="mh-g">
+      <div class="mh-t milk"><span class="mh-ti">${ic('milk')}</span><span class="l">${esc(t('totalMilk'))}</span><b class="num">${ql(tot)} L</b>
+        ${yl.length ? `<small class="${diff >= 0 ? 'up' : 'down'}"><span class="num">${diff >= 0 ? '▲' : '▼'} ${pct === null ? ql(Math.abs(diff)) + ' L' : Math.abs(pct) + '%'}</span> ${esc(t('vsYesterday'))}</small>` : ''}</div>
+      <button class="mh-t" data-act="tab" data-v="farmers"><span class="mh-ti">${ic('users')}</span><span class="l">${esc(t('farmers'))}</span><b class="num">${active}</b>
+        <small><span class="num">${farmersIn(tl)}</span> ${esc(t('activeToday').toLowerCase())}</small></button>
+      <button class="mh-sh" data-act="tab" data-v="entry"><span class="l">${esc(t('shiftDetails'))}</span><small>${esc(t('today'))}</small>${shiftBox('M')}${shiftBox('E')}</button>
+      <div class="mh-t mh-cy"><div class="mh-cyh"><span class="mh-ti">${ic('refresh-cw')}</span><span class="l">${esc(t('thisCycle'))}</span></div>
+        <b class="num">${esc(fday(cf))} – ${esc(fday(ct))}</b><i class="mh-bar"><i style="width:${Math.min(100, gone / days * 100).toFixed(0)}%"></i></i>
+        <small><span class="num">${left}</span> ${esc(t('daysLeftWord'))}</small></div>
+    </div>
+  </section>
+  ${Pub.adsHtml('dairy', 'hbm')}
+  <div class="mh-b">
+    <section class="mh-c mh-pend"><div class="mh-ch">${ic('clock')}<b>${esc(t('pending'))}</b></div>
+      ${pend.length ? `<span class="mh-pill"><span class="num">${pend.length}</span> ${esc(t('farmers'))}</span>
+      <ul>${pend.slice(0, 5).map(f => `<li><button class="mh-pf" data-act="pick" data-id="${f.id}">${avatar(f)}<span><b>${esc(f.name)}</b><small class="num">#${esc(f.code)}</small></span></button>${f.phone ? `<button class="mh-rm" data-act="remind" data-id="${f.id}" aria-label="${esc(t('remind'))}">${ic('bell')}</button>` : ''}</li>`).join('')}</ul>
+      <button class="mh-more" data-act="tab" data-v="entry">${esc(t('viewAll'))}${ic('chevron-right')}</button>`
+      : `<p class="done">${ic('circle-check')}<span>${esc(t('allDone'))}</span></p>`}
+    </section>
+    <div class="mh-mid">
+      <section class="mh-c"><div class="mh-ch">${ic('chart-column')}<b>${esc(t('last7'))}</b></div>
+        <div class="mh-wk">${week.map(x => `<span class="${x.d === td ? 'on' : ''}" title="${esc(fday(x.d))}: ${qtyf(x.q)} L"><i style="height:${Math.max(4, x.q / wmax * 100).toFixed(0)}%"></i><small>${esc(wd.format(toDate(x.d)))}</small></span>`).join('')}</div>
+        <small class="mh-avg">${esc(t('avgPerDay'))} <b class="num">${Math.round(wavg)} L</b></small></section>
+      <section class="mh-c"><div class="mh-ch">${ic('history')}<b>${esc(t('recent'))}</b></div>
+        ${recent.length ? `<ul class="mh-rec">${recent.map(m => `<li data-act="openMilk" data-id="${m.id}"><i></i><span><b>${esc(farmerById(m.farmer)?.name.split(' ')[0] ?? '—')} – <span class="num">${ql(num(m.qty))} L</span></b><small>${esc(m.date === td ? t('today') : fday(m.date))} · ${esc(sessName(m.session))}</small></span></li>`).join('')}</ul>
+        <button class="mh-more" data-act="tab" data-v="entry">${esc(t('seeAll'))}${ic('chevron-right')}</button>` : `<small class="mh-none">${esc(t('noEntries'))}</small>`}</section>
+    </div>
+    <div class="mh-qs">
+      ${tile('user-plus', t('addFarmer'), ' data-act="addFarmer"', ' pri')}
+      ${staff ? tile('users', t('farmers'), ' data-act="tab" data-v="farmers"') : tile('leaf', t('s_feed'), ' data-act="addRec" data-kind="product"')}
+      ${staff ? tile('printer', t('shiftReport'), ' data-act="homeShift"') : tile('truck', t('plantAcct'), ' data-act="page" data-v="plant"')}
+      ${staff ? '' : tile('hand-coins', t('s_advance'), ' data-act="addRec" data-kind="txn"')}
+    </div>
+  </div>
+</div>`;
+}
+
 VIEWS.home = () => {
   if (!db.farmers.length) {
     return `<div class="narrow"><div class="card welcome">${empty('droplet', t('noFarmers'),
@@ -821,7 +884,7 @@ VIEWS.home = () => {
   const avgFat = fatQty ? (fatRows.reduce((s, m) => s + num(m.fat) * num(m.qty), 0) / fatQty).toFixed(1) : '–';
   const diff = r2(sum(tl, 'qty') - sum(yl, 'qty')), farmersIn = l => new Set(l.map(m => m.farmer)).size;
   const ov = (icon, label, value, note, cls = '', go = '') => `<${go ? 'button' : 'div'} class="ov"${go}>${ic(icon)}<span class="l">${esc(label)}</span><b class="num${String(value).length > 9 ? ' sm' : ''}">${value}</b><small class="${cls}">${esc(note)}</small></${go ? 'button' : 'div'}>`;
-  return `${backupNotice()}${signInNotice()}
+  return `${phoneHome({ td, tl, yl, sess, active, staff, pend, cf, ct, diff, farmersIn })}<div class="dh">${backupNotice()}${signInNotice()}
   <h2 class="ptitle hh">${esc(t('todayOverview'))}</h2>
   <p class="pdate hh">${ic('calendar-dots')}<b>${esc(t('date'))}</b>· ${esc(fdate(td))}</p>
   <div class="ovgrid">
@@ -857,7 +920,7 @@ VIEWS.home = () => {
       ${recent.length ? `<ul class="list">${recent.map(m => { const f = farmerById(m.farmer); return `<li class="tap" data-act="openMilk" data-id="${m.id}"><span class="okmark">${ic('check')}</span>
         <div class="grow"><b>${esc(f?.name ?? '—')}</b><small><span class="num">${qtyf(m.qty)} L</span> · ${esc(fday(m.date))} · ${esc(sessName(m.session))}${m.fat ? ' · ' + esc(t('fat')) + ' ' + esc(m.fat) : ''}</small></div>
         ${staff ? '' : `<div class="amt num">${money(m.amount)}</div>`}</li>`; }).join('')}</ul>` : empty('milk', t('noEntries'))}</div>
-  </div></div>`;
+  </div></div></div>`;
 };
 
 // On touch screens milk entry uses its own number keypad, so the phone keyboard never covers the form.
@@ -1692,6 +1755,8 @@ const ACT = {
   fFilter: d => { ui.fFilter = d.v; render(); },
   bFilter: d => { ui.bFilter = d.v; render(); },
   showMore: () => { const y = window.scrollY; ui.lim += LIM; render(); window.scrollTo(0, y); },
+  remind: d => { const f = farmerById(d.id); if (!f?.phone) return;
+    whatsapp(f.phone, t('remindMsg').replace('{name}', f.name).replace('{shift}', sessName(new Date().getHours() < 13 ? 'M' : 'E')).replace('{dairy}', db.settings.dairyName || t('app'))); },
   homePend: () => $('#pendCard')?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
   billPreset: d => { [ui.billFrom, ui.billTo] = billPresets()[d.v]; render(); },
   day: d => { const n = addDays(ui.date, +d.v); if (n > today()) return; ui.date = n; ui.editMilk = null; render(); },
