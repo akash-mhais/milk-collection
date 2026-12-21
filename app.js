@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '10.2.2';
+const APP_VERSION = '10.2.3';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -744,14 +744,60 @@ function whatsapp(phone, text) {
   window.open('https://wa.me/' + p + '?text=' + encodeURIComponent(text), '_blank', 'noopener');
 }
 function printHtml(html) { $('#print').innerHTML = html; if (window.MilkNative) window.MilkNative.print(); else window.print(); }
-// Android back button: close what is open, then go Home; false lets the app go to the background.
+/* ---------- screen history: Back returns to the screen you came from ---------- */
+const NAV = [];                       // earlier screens, newest last
+let navLast = null, navSnap = null, navGoingBack = false, navSkipPop = 0;
+const navKeyOf = s => [s.tab, s.sub, s.sub === 'accounts' ? s.acct : '', s.farmer].join('|');
+const navKey = () => navKeyOf(ui);
+/** Called by render(): when the screen changed, remember the one we left and play the page transition. */
+function navTrack() {
+  const k = navKey();
+  if (navLast !== null && k !== navLast) {
+    if (navSnap) navSnap.y = window.scrollY;
+    let back = navGoingBack;
+    if (!back && NAV.length && navKeyOf(NAV[NAV.length - 1]) === k) {   // an on-screen back arrow: same as Back
+      NAV.pop(); back = true;
+      try { navSkipPop++; history.back(); } catch (e) { navSkipPop = 0; }
+    } else if (!back && navSnap) {
+      NAV.push(navSnap); if (NAV.length > 40) NAV.shift();
+      try { history.pushState({ milk: 1 }, ''); } catch (e) { /* file:// or sandbox */ }
+    }
+    pageAnim(back ? 'back' : 'fwd');
+  }
+  navLast = k;
+  navSnap = { tab: ui.tab, sub: ui.sub, acct: ui.acct, farmer: ui.farmer, fTab: ui.fTab, y: 0 };
+}
+function pageAnim(dir) {
+  const v = $('#view'); if (!v || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  v.classList.remove('pg-fwd', 'pg-back'); void v.offsetWidth; v.classList.add('pg-' + dir);
+}
+/** Go to the previous screen; false when there is none. */
+function navBack() {
+  const s = NAV.pop(); if (!s) return false;
+  navGoingBack = true;
+  try { Object.assign(ui, { tab: s.tab, sub: s.sub, acct: s.acct, farmer: s.farmer, fTab: s.fTab, editMilk: null }); render(); }
+  finally { navGoingBack = false; }
+  requestAnimationFrame(() => window.scrollTo(0, s.y || 0));
+  return true;
+}
+// Android back button: close what is open, then the previous screen, then Home; false lets the app go to the background.
 window.milkBack = () => {
   if ($('#ask').open) { $('#ask').close(); return true; }
   if ($('#dlg').open) { closeDlg(); return true; }
   if (ui.start || !$('#lock').hidden) return false;
-  if (ui.tab !== 'home' || ui.farmer) { ACT.tab({ v: 'home' }); return true; }
+  if (navBack()) return true;
+  if (ui.tab !== 'home' || ui.farmer) { navGoingBack = true; try { ACT.tab({ v: 'home' }); } finally { navGoingBack = false; } return true; }
   return false;
 };
+// Browser / installed-website back button works the same way.
+window.addEventListener('popstate', () => {
+  if (navSkipPop) { navSkipPop--; return; }
+  const keep = () => { try { history.pushState({ milk: 1 }, ''); } catch (e) { /* ignore */ } };
+  if ($('#ask').open) { $('#ask').close(); return keep(); }
+  if ($('#dlg').open) { closeDlg(); return keep(); }
+  if (ui.start || !$('#lock').hidden) return;
+  navBack();
+});
 
 const farmerOptions = sel => `<option value="">${esc(t('selectFarmer'))}</option>` +
   [...db.farmers].sort(codeSort).map(f => `<option value="${f.id}"${f.id === sel ? ' selected' : ''}>${esc(farmerLabel(f))}</option>`).join('');
@@ -2301,6 +2347,7 @@ function render() {
     TABS.filter(([k]) => !isStaff() || STAFF_TABS.includes(k)).map(([k, icon]) => `<button data-act="tab" data-v="${k}" class="t-${k}${ui.tab === k && !(k === 'more' && pageId()) ? ' on' : ''}"${ui.tab === k ? ' aria-current="page"' : ''}>${ic(icon)}<span>${esc(t(k))}</span></button>`).join('') +
     (isStaff() ? '' : [...new Set(MENU.map(p => p[3]))].map(g => `<div class="side grp">${esc(t(g))}</div>` + MENU.filter(p => p[3] === g).map(p => pageBtn(p, 'side')).join('')).join(''));
   $('#view').innerHTML = (ui.tab === 'more' && ui.sub === 'plan' ? '' : planBanner()) + VIEWS[ui.tab]();
+  navTrack();
   if (ui.tab === 'home') { clearTimeout(planNag.t); planNag.t = setTimeout(planNag, 1500); }
   if (ui.tab === 'entry' && $('#eCode')) { updateEntry(); kpMark(); if (!$('#dlg').open && matchMedia('(pointer:fine)').matches) $('#eCode').focus(); }
   if (ui.tab === 'more' && ui.sub === 'rates') rateExamples();
