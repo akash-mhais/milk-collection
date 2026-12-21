@@ -139,10 +139,11 @@ const Sync = (() => {
     if (cfg.emulator) fa.useEmulator(cfg.emulator, { disableWarnings: true });
     fa.useDeviceLanguage();
     fa.onAuthStateChanged(onUser);
+    if (window.MilkNative && typeof GHand !== 'undefined') GHand.resume(tok => window.milkGoogleToken(tok));
     if (window.MilkNative) {
       nativeHandlers();
       let t0 = 0; try { t0 = +sessionStorage.getItem(G_PEND) || 0; sessionStorage.removeItem(G_PEND); } catch (e) { /* ignore */ }
-      if (t0 && Date.now() - t0 < 120000) setTimeout(() => { if (!user) window.dispatchEvent(new CustomEvent('milk-auth-error', { detail: { m: 'authFail', code: 'auth/native-reloaded' } })); }, 6000);
+      if (t0 && Date.now() - t0 < 120000 && !(typeof GHand !== 'undefined' && GHand.waiting())) setTimeout(() => { if (!user) window.dispatchEvent(new CustomEvent('milk-auth-error', { detail: { m: 'authFail', code: 'auth/native-reloaded' } })); }, 6000);
     }
     fa.getRedirectResult().catch(e => { const m = authMsg(e); if (m) notify(t(m), 'error'); });
   }
@@ -194,6 +195,7 @@ const Sync = (() => {
     (window.MilkNative || window.MilkDesktop).googleSignIn();
   });
   async function google() {
+    if (window.MilkNative && typeof GHand !== 'undefined') { GHand.start(); window.dispatchEvent(new CustomEvent('milk-auth-wait')); return; }   // Android: sign in through Chrome
     if (window.MilkNative || window.MilkDesktop) return nativeGoogle();   // phone app, or Windows app (signs in through the normal browser)
     const p = new firebase.auth.GoogleAuthProvider();
     p.setCustomParameters({ prompt: 'select_account' });

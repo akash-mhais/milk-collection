@@ -39,6 +39,7 @@
     if (cfg.emulator) fa.useEmulator(cfg.emulator, { disableWarnings: true });
     fa.useDeviceLanguage();
     fa.getRedirectResult().catch(e => { console.error(e); });
+    if (window.MilkNative && typeof GHand !== 'undefined') GHand.resume(tok => fa.signInWithCredential(firebase.auth.GoogleAuthProvider.credential(tok)).catch(e => { console.error(e); ui.err = 'authFail'; render(); }));
     fa.onAuthStateChanged(async u => { gUser = u; gReady = true; if (u) await loadGoogle(); else { gEntries = null; if (st.mode === 'google') { data = null; } } render(); });
   }
   // Inside the Android app Google sign-in is done by the phone itself, which hands back an ID token.
@@ -48,6 +49,7 @@
     (window.MilkNative || window.MilkDesktop).googleSignIn();
   });
   async function googleIn() {
+    if (window.MilkNative && typeof GHand !== 'undefined') { GHand.start(); return; }   // Android: sign in through Chrome
     if (window.MilkNative || window.MilkDesktop) { try { await nativeGoogle(); } catch (e) { if (!/popup-closed/.test(e.code || '')) { ui.err = 'authFail'; render(); } } return; }
     const p = new firebase.auth.GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' });
     if (standalone()) return fa.signInWithRedirect(p);

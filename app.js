@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '10.2.6';
+const APP_VERSION = '10.2.7';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -1276,6 +1276,7 @@ async function authRun(fn) {
 // A short code after the message (for example "(native-no-reply)") tells support what went wrong.
 const authCode = e => { const c = String(e && e.code || '').replace(/^auth\//, ''); return c && !/^(invalid-credential|wrong-password|user-not-found|invalid-email|email-already-in-use|weak-password)$/.test(c) ? ` (${c})` : ''; };
 window.addEventListener('milk-auth-error', e => notify(t(e.detail.m) + authCode(e.detail), 'error'));
+window.addEventListener('milk-auth-wait', () => setTimeout(() => notify(t('gChrome')), 600));
 function authEmail(kind) {
   const email = $('#aEmail').value.trim(), pw = $('#aPass').value;
   if (!email) { notify(t('authBad'), 'error'); return $('#aEmail').focus(); }

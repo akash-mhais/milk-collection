@@ -89,6 +89,22 @@
           ".write": "auth != null && $entry.beginsWith(auth.uid + '_') && (!data.exists() || data.child('owner').val() === auth.uid) && (!newData.exists() || newData.child('owner').val() === auth.uid)"
         }
       }
+    },
+    "handoff": {
+      "$s": {
+        ".read": "$s.matches(/^[a-f0-9]{40}$/)",
+        ".write": "$s.matches(/^[a-f0-9]{40}$/) && (!data.exists() || !newData.exists())",
+        ".validate": "newData.hasChildren(['t','at']) && newData.child('t').isString() && newData.child('t').val().length < 4096 && newData.child('at').val() === now",
+        "t": {
+          ".validate": true
+        },
+        "at": {
+          ".validate": true
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
     }
   }
 }

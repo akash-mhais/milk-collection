@@ -1,7 +1,7 @@
 /* Content the owner sends from the admin panel (admin.html): ads, notices, and the "new version ready" check.
    Shared by the dairy app (index.html) and the farmer app (farmer.html). Everything comes from the public
    "pub" branch of the database, which only admins can write. */
-const WEB_VERSION = '10.2.6';
+const WEB_VERSION = '10.2.7';
 const Pub = (() => {
   const KEY = 'milk.pub', SEEN = 'milk.seenNotices', FIRST = 'milk.firstRun';
   const cfg = typeof SYNC_CONFIG !== 'undefined' ? SYNC_CONFIG : {};
@@ -125,4 +125,45 @@ const Pub = (() => {
     document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
   }
   return { start, load, adsHtml, notices };
+})();
+
+/* Google sign-in for the Android app through Chrome. Google sign-in inside the app did not hand its answer back
+   on some phones, so the app opens the sign-in page in Chrome instead (the way the Windows app does). That page
+   leaves the Google ID token in the database under a one-time random code that only this phone knows; the app
+   picks it up, deletes it, and signs in. Nothing else can list or guess those codes. */
+const GHand = (() => {
+  const KEY = 'milk.gHand', MAX = 10 * 60 * 1000;
+  const cfg = typeof SYNC_CONFIG !== 'undefined' ? SYNC_CONFIG : {};
+  const dbUrl = () => cfg.databaseURL || '';
+  let timer = 0, cb = null;
+  const get = () => { try { const p = JSON.parse(localStorage.getItem(KEY) || 'null'); return p && /^[a-f0-9]{40}$/.test(p.s) && Date.now() - p.t < MAX ? p : null; } catch (e) { return null; } };
+  const clear = () => { try { localStorage.removeItem(KEY); } catch (e) { /* ignore */ } clearTimeout(timer); timer = 0; };
+  async function check() {
+    timer = 0;
+    const p = get(); if (!p) return clear();
+    if (document.visibilityState === 'visible') {
+      try {
+        const r = await fetch(`${dbUrl()}/handoff/${p.s}.json?${cfg.dbQuery || ''}`, { cache: 'no-store' });
+        const v = r.ok ? await r.json() : null;
+        if (v && typeof v.t === 'string') {
+          clear();
+          fetch(`${dbUrl()}/handoff/${p.s}.json?${cfg.dbQuery || ''}`, { method: 'DELETE' }).catch(() => {});
+          if (cb) cb(v.t);
+          return;
+        }
+      } catch (e) { /* offline for a moment: try again */ }
+    }
+    timer = setTimeout(check, 2500);
+  }
+  /** Start Google sign-in in Chrome. */
+  function start() {
+    const s = [...crypto.getRandomValues(new Uint8Array(20))].map(b => b.toString(16).padStart(2, '0')).join('');
+    try { localStorage.setItem(KEY, JSON.stringify({ s, t: Date.now() })); } catch (e) { /* ignore */ }
+    const host = cfg.authDomain || 'milk-register-54b35d.firebaseapp.com';   // not the app's own address, so it opens in Chrome
+    location.href = `https://${host}/desktop-login.html?v=3#android=1&state=${s}`;
+    if (!timer) timer = setTimeout(check, 4000);
+  }
+  /** Keep waiting for a sign-in started earlier (also after the page reloads); onToken gets the Google ID token. */
+  function resume(onToken) { cb = onToken; if (get() && !timer) timer = setTimeout(check, 500); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && get() && !timer) check(); }); }
+  return { start, resume, waiting: () => !!get() };
 })();
