@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '10.2.5';
+const APP_VERSION = '10.2.6';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -1270,9 +1270,12 @@ let authBusy = false;
 async function authRun(fn) {
   if (authBusy) return; authBusy = true;
   try { await fn(); }
-  catch (e) { console.error(e); const m = Sync.authMsg(e); if (m) notify(t(m), 'error'); }
+  catch (e) { console.error(e); const m = Sync.authMsg(e); if (m) notify(t(m) + authCode(e), 'error'); }
   finally { authBusy = false; }
 }
+// A short code after the message (for example "(native-no-reply)") tells support what went wrong.
+const authCode = e => { const c = String(e && e.code || '').replace(/^auth\//, ''); return c && !/^(invalid-credential|wrong-password|user-not-found|invalid-email|email-already-in-use|weak-password)$/.test(c) ? ` (${c})` : ''; };
+window.addEventListener('milk-auth-error', e => notify(t(e.detail.m) + authCode(e.detail), 'error'));
 function authEmail(kind) {
   const email = $('#aEmail').value.trim(), pw = $('#aPass').value;
   if (!email) { notify(t('authBad'), 'error'); return $('#aEmail').focus(); }

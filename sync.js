@@ -139,6 +139,11 @@ const Sync = (() => {
     if (cfg.emulator) fa.useEmulator(cfg.emulator, { disableWarnings: true });
     fa.useDeviceLanguage();
     fa.onAuthStateChanged(onUser);
+    if (window.MilkNative) {
+      nativeHandlers();
+      let t0 = 0; try { t0 = +sessionStorage.getItem(G_PEND) || 0; sessionStorage.removeItem(G_PEND); } catch (e) { /* ignore */ }
+      if (t0 && Date.now() - t0 < 120000) setTimeout(() => { if (!user) window.dispatchEvent(new CustomEvent('milk-auth-error', { detail: { m: 'authFail', code: 'auth/native-reloaded' } })); }, 6000);
+    }
     fa.getRedirectResult().catch(e => { const m = authMsg(e); if (m) notify(t(m), 'error'); });
   }
   async function onUser(u) {
@@ -163,9 +168,29 @@ const Sync = (() => {
   const emailUp = (email, pw) => fa.createUserWithEmailAndPassword(email, pw);
   const sendReset = email => fa.sendPasswordResetEmail(email);
   // Inside the Android app Google sign-in is done by the phone itself, which hands back an ID token.
+  // The token handler is always in place, so a token still signs in if the page was reloaded while the account picker was open.
+  const G_PEND = 'milk.gPending';
+  let gWait = null;
+  const gDone = () => { try { sessionStorage.removeItem(G_PEND); } catch (e) { /* ignore */ } if (gWait) { clearTimeout(gWait.timer); document.removeEventListener('visibilitychange', gWait.vis); } };
+  function nativeHandlers() {
+    window.milkGoogleToken = tok => {
+      const w = gWait; gDone(); gWait = null;
+      // Firebase errors here are about the Google token, never a wrong password: keep their real code visible.
+      const p = fa.signInWithCredential(firebase.auth.GoogleAuthProvider.credential(tok))
+        .catch(e => { throw /network-request-failed/.test(e && e.code) ? e : { code: 'auth/gtoken:' + String(e && e.code || e && e.message || 'error').replace(/^auth\//, '').replace(/-/g, '_').slice(0, 60) }; });
+      if (w) p.then(w.res, w.rej);
+      else p.catch(e => { console.error(e); const m = authMsg(e); if (m) window.dispatchEvent(new CustomEvent('milk-auth-error', { detail: { m, code: e && e.code } })); });
+    };
+    window.milkGoogleError = code => { const w = gWait; gDone(); gWait = null; if (w) w.rej({ code: code === 'cancel' ? 'auth/popup-closed-by-user' : 'auth/native-' + code }); };
+  }
   const nativeGoogle = () => new Promise((res, rej) => {
-    window.milkGoogleToken = tok => fa.signInWithCredential(firebase.auth.GoogleAuthProvider.credential(tok)).then(res, rej);
-    window.milkGoogleError = code => rej({ code: code === 'cancel' ? 'auth/popup-closed-by-user' : 'auth/native-' + code });
+    nativeHandlers();
+    if (gWait) gDone();
+    // When the app comes back from the account picker and no answer arrives, say so instead of doing nothing.
+    const vis = () => { if (document.visibilityState === 'visible' && gWait) { clearTimeout(gWait.timer); gWait.timer = setTimeout(() => { const w = gWait; gDone(); gWait = null; if (w) w.rej({ code: 'auth/native-no-reply' }); }, 12000); } };
+    gWait = { res, rej, vis, timer: 0 };
+    document.addEventListener('visibilitychange', vis);
+    try { sessionStorage.setItem(G_PEND, String(Date.now())); } catch (e) { /* ignore */ }
     (window.MilkNative || window.MilkDesktop).googleSignIn();
   });
   async function google() {
