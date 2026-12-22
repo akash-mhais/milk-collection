@@ -70,11 +70,14 @@
   function dairies() {
     const ids = new Set([...Object.keys(S.profiles), ...Object.keys(S.subs)]);
     return [...ids].map(uid => {
-      const p = S.profiles[uid] || {};
-      return { uid, ...p, seen: +p.seen || 0, plan: planOf(uid), devs: p.devs || {}, live: Date.now() - (+p.seen || 0) < LIVE };
+      const raw = S.profiles[uid], p = raw && typeof raw === 'object' ? raw : {};
+      const txt = k => (typeof p[k] === 'string' || typeof p[k] === 'number' ? String(p[k]) : '');
+      return { ...p, uid, name: txt('name'), email: txt('email'), dev: txt('dev'), ver: txt('ver'), lastEntry: txt('lastEntry'), farmers: Number.isFinite(+p.farmers) ? +p.farmers : null, milk: Number.isFinite(+p.milk) ? +p.milk : null,
+        seen: +p.seen || 0, plan: planOf(uid), devs: p.devs && typeof p.devs === 'object' ? p.devs : {}, live: Date.now() - (+p.seen || 0) < LIVE };
     }).sort((a, b) => b.seen - a.seen);
   }
-  const nameOf = uid => { const p = S.profiles[uid]; return p ? (p.name || p.email || uid.slice(0, 8)) : uid ? uid.slice(0, 8) + '…' : '—'; };
+  const nameOf = uid => { uid = String(uid || ''); const p = S.profiles[uid]; return p && typeof p === 'object' ? String(p.name || p.email || uid.slice(0, 8)) : uid ? uid.slice(0, 8) + '…' : '—'; };
+  const okUid = uid => typeof uid === 'string' && /^[A-Za-z0-9:_-]{1,128}$/.test(uid);
   const platIcon = p => p === 'android' ? 'device-mobile' : p === 'windows' ? 'desktop' : 'globe';
 
   /* ---------- small UI helpers ---------- */
@@ -101,7 +104,8 @@
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }
-  const csv = rows => rows.map(r => r.map(v => /[",\n]/.test(String(v ?? '')) ? `"${String(v).replace(/"/g, '""')}"` : String(v ?? '')).join(',')).join('\n');
+  const cell = v => { const x = String(v ?? ''); return typeof v === 'string' && /^[=+\-@\t\r]/.test(x) && !/^[+-]?\d+(\.\d+)?$/.test(x) ? "'" + x : x; };
+  const csv = rows => rows.map(r => r.map(v => { const x = cell(v); return /[",\n]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x; }).join(',')).join('\n');
 
   /* ---------- sign in ---------- */
   function loginView(msg = '') {
@@ -157,7 +161,7 @@
   }
   function allRecent() {
     const out = [];
-    for (const [uid, p] of Object.entries(S.profiles)) for (const e of Object.values(p.recent || {})) if (e && e.t) out.push({ ...e, uid });
+    for (const [uid, p] of Object.entries(S.profiles)) for (const e of Object.values((p && p.recent) || {})) if (e && typeof e === 'object' && e.t) out.push({ ...e, uid });
     return out.sort((a, b) => b.t - a.t);
   }
   function split(map) {
@@ -172,7 +176,7 @@
     const by = k => list.filter(d => d.plan.key === k).length;
     const plat = {}, vers = {};
     for (const d of list) {
-      for (const v of Object.values(d.devs)) if (v && now - (+v.seen || 0) < 30 * DAY) { const k = v.plat === 'android' ? 'Android app' : v.plat === 'windows' ? 'Windows app' : 'Website'; plat[k] = (plat[k] || 0) + 1; }
+      for (const v of Object.values(d.devs)) if (v && typeof v === 'object' && now - (+v.seen || 0) < 30 * DAY) { const k = v.plat === 'android' ? 'Android app' : v.plat === 'windows' ? 'Windows app' : 'Website'; plat[k] = (plat[k] || 0) + 1; }
       if (d.ver && now - d.seen < 30 * DAY) vers['Version ' + d.ver] = (vers['Version ' + d.ver] || 0) + 1;
     }
     const clicks = Object.values(S.hbstats).reduce((a, x) => a + (+(x && x.clicks) || 0), 0);
@@ -191,7 +195,7 @@
       <div class="grid g2"><div class="card"><h2>${ic('clock-counter-clockwise')}Latest activity<span class="sp"></span><button class="btn sm" data-act="view" data-v="activity">See all</button></h2>${feed(allRecent().slice(0, 12))}</div>
       <div><div class="card"><h2>${ic('device-mobile')}Where they use it <small class="note">(last 30 days)</small></h2>${split(plat)}</div>
         <div class="card"><h2>${ic('arrows-clockwise')}App versions in use</h2>${split(vers)}<p class="note">New website versions reach everyone the next time they open the app. No reinstall needed.</p></div>
-        <div class="card flush"><h2 style="padding:16px 18px 0">${ic('user-plus')}Newest dairies</h2>${newest.length ? `<table class="tbl"><tbody>${newest.map(d => `<tr class="tap" data-act="open" data-v="${d.uid}"><td><b>${h(d.name || 'No name')}</b><small>${h(d.email || '')}</small></td><td class="r"><small>Joined ${fmtDate(d.plan.trial)}</small></td></tr>`).join('')}</tbody></table>` : '<div class="empty">None yet.</div>'}</div>
+        <div class="card flush"><h2 style="padding:16px 18px 0">${ic('user-plus')}Newest dairies</h2>${newest.length ? `<table class="tbl"><tbody>${newest.map(d => `<tr class="tap" data-act="open" data-v="${h(d.uid)}"><td><b>${h(d.name || 'No name')}</b><small>${h(d.email || '')}</small></td><td class="r"><small>Joined ${fmtDate(d.plan.trial)}</small></td></tr>`).join('')}</tbody></table>` : '<div class="empty">None yet.</div>'}</div>
       </div></div>`;
   };
 
@@ -216,10 +220,10 @@
         <button class="btn" data-act="exportDairies">${ic('download-simple')}Export CSV</button></div>
       <div class="chips">${FILTERS.map(([k, l]) => `<button class="chip${S.filter === k ? ' on' : ''}" data-act="filter" data-v="${k}">${l}</button>`).join('')}</div>
       <div class="card flush"><div class="tblwrap">${list.length ? `<table class="tbl"><thead><tr><th>Dairy</th><th>Plan</th><th class="r">Farmers</th><th class="r">Entries</th><th>Last used</th><th>Device</th></tr></thead><tbody>
-      ${list.map(d => `<tr class="tap" data-act="open" data-v="${d.uid}">
+      ${list.map(d => `<tr class="tap" data-act="open" data-v="${h(d.uid)}">
         <td><b>${h(d.name || 'No name yet')}</b><small>${h(d.email || d.uid)}</small></td>
         <td><span class="badge ${d.plan.cls}">${d.plan.label}</span><small>${d.plan.end ? (d.plan.end > Date.now() ? 'till ' : 'ended ') + fmtDate(d.plan.end) : ''}</small></td>
-        <td class="r num">${d.farmers ?? '—'}</td><td class="r num">${d.milk ?? '—'}</td>
+        <td class="r num">${h(d.farmers ?? '—')}</td><td class="r num">${h(d.milk ?? '—')}</td>
         <td><span class="dot${d.live ? ' live' : ''}"></span> ${ago(d.seen)}</td>
         <td><small>${ic(platIcon(d.plat))} ${h(d.dev || '—')}${d.ver ? ' · v' + h(d.ver) : ''}</small></td></tr>`).join('')}
       </tbody></table>` : '<div class="empty">No dairies match.</div>'}</div></div>`;
@@ -227,8 +231,8 @@
 
   /* ---------- one dairy (side drawer) ---------- */
   function drawer() {
-    const uid = S.open, p = S.profiles[uid] || {}, s = S.subs[uid] || {}, pl = planOf(uid), now = Date.now();
-    const devs = Object.values(p.devs || {}).sort((a, b) => (b.seen || 0) - (a.seen || 0));
+    const uid = S.open, p = dairies().find(d => d.uid === uid) || { uid, devs: {} }, s = S.subs[uid] || {}, pl = planOf(uid), now = Date.now();
+    const devs = Object.values(p.devs || {}).filter(d => d && typeof d === 'object').sort((a, b) => (b.seen || 0) - (a.seen || 0));
     const codes = Object.entries(s.codes || {});
     const log = S.log ? S.log.filter(e => !S.logQ || String(e.text).toLowerCase().includes(S.logQ.toLowerCase())) : null;
     return `<div class="scrim" data-act="close"></div><aside class="drawer">
@@ -246,14 +250,14 @@
         <div class="btns" style="margin-top:12px"><button class="btn sm bad" data-act="block">${ic('lock')}Stop now (view-only)</button>
           <button class="btn sm" data-act="noticeTo">${ic('bell')}Send a notification</button></div></div>
       <div class="card"><h2>${ic('info')}Account</h2><dl class="kv">
-        <dt>Last used</dt><dd>${fmtTime(p.seen)} (${ago(p.seen)})</dd><dt>Farmers</dt><dd>${p.farmers ?? '—'}</dd>
-        <dt>Milk entries</dt><dd>${p.milk ?? '—'}</dd><dt>Last entry</dt><dd>${h(p.lastEntry || '—')}</dd>
+        <dt>Last used</dt><dd>${fmtTime(p.seen)} (${ago(p.seen)})</dd><dt>Farmers</dt><dd>${h(p.farmers ?? '—')}</dd>
+        <dt>Milk entries</dt><dd>${h(p.milk ?? '—')}</dd><dt>Last entry</dt><dd>${h(p.lastEntry || '—')}</dd>
         <dt>Language</dt><dd>${h(p.lang || '—')}</dd><dt>App version</dt><dd>${h(p.ver || '—')}</dd></dl></div>
       <div class="card"><h2>${ic('device-mobile')}Devices</h2>${devs.length ? `<ul class="feed">${devs.map(d => `<li><span class="f-ic">${ic(platIcon(d.plat))}</span><div><b>${h(d.name || 'Device')}</b><small>${h(d.plat || '')} · v${h(d.ver || '?')} · ${ago(d.seen)}</small></div></li>`).join('')}</ul>` : '<p class="note">No devices reported yet.</p>'}</div>
       <div class="card"><h2>${ic('note-pencil')}Private note</h2><textarea id="note" placeholder="Only admins see this. Payment received, phone number, anything.">${h(S.notes[uid] || '')}</textarea>
         <div class="btns" style="margin-top:8px"><button class="btn sm pri" data-act="saveNote">Save note</button></div></div>
       <div class="card"><h2>${ic('clock-counter-clockwise')}Full edit history</h2>
-        <div class="tools"><select id="logMonth">${S.logMonths.length ? S.logMonths.map(m => `<option${m === S.logMonth ? ' selected' : ''}>${m}</option>`).join('') : '<option>No history in the cloud</option>'}</select>
+        <div class="tools"><select id="logMonth">${S.logMonths.length ? S.logMonths.map(m => `<option${m === S.logMonth ? ' selected' : ''}>${h(m)}</option>`).join('') : '<option>No history in the cloud</option>'}</select>
           <input type="search" class="search" id="logQ" placeholder="Search this month" value="${h(S.logQ)}"></div>
         ${log == null ? '<p class="note">Loading…</p>' : feed(log.slice(0, 400), false)}
         ${log && log.length > 400 ? `<p class="note">Showing the newest 400 of ${log.length}. Search to narrow down.</p>` : ''}</div>
@@ -305,7 +309,7 @@
         ${list.map(x => `<tr><td class="num"><b>${codeShow(x.c)}</b></td><td>${x.m} month${x.m > 1 ? 's' : ''}</td>
           <td>${x.usedBy ? `<a href="#" data-act="open" data-v="${h(x.usedBy)}">${h(nameOf(x.usedBy))}</a>` : '<span class="badge good">Unused</span>'}</td>
           <td>${x.usedAt ? fmtDate(x.usedAt) : '—'}</td>
-          <td class="r">${x.usedBy ? '' : `<button class="btn sm" data-act="copy" data-v="${codeShow(x.c)}">Copy</button> <button class="btn sm bad" data-act="delCode" data-v="${h(x.c)}">Delete</button>`}</td></tr>`).join('')}
+          <td class="r">${x.usedBy ? '' : `<button class="btn sm" data-act="copy" data-v="${h(codeShow(x.c))}">Copy</button> <button class="btn sm bad" data-act="delCode" data-v="${h(x.c)}">Delete</button>`}</td></tr>`).join('')}
       </tbody></table>` : '<div class="empty">No codes here.</div>'}</div></div>`;
   };
   const ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -373,13 +377,14 @@
   VIEWS.notices = () => {
     const list = Object.entries(S.pub.notices || {}).map(([id, x]) => ({ id, ...x })).sort((a, b) => (b.t || 0) - (a.t || 0));
     const opts = AUD.map(([k, l]) => `<option value="${k}"${S.noticeTo === k ? ' selected' : ''}>${l}</option>`).join('')
-      + dairies().map(d => `<option value="uid:${d.uid}"${S.noticeTo === 'uid:' + d.uid ? ' selected' : ''}>Only: ${h(d.name || d.email || d.uid)}</option>`).join('');
+      + dairies().map(d => `<option value="uid:${h(d.uid)}"${S.noticeTo === 'uid:' + d.uid ? ' selected' : ''}>Only: ${h(d.name || d.email || d.uid)}</option>`).join('');
     return `<div class="grid g2" style="align-items:start"><div class="card"><h2>${ic('paper-plane-tilt')}New notification</h2><div class="form">
         <label class="f">Send to<select id="nTo">${opts}</select></label>
         <label class="f">Title<input type="text" id="nTitle" maxlength="80" placeholder="New feature: farmer app"></label>
         <label class="f">Message<textarea id="nBody" maxlength="600" placeholder="Write the message"></textarea></label>
         <label class="f">Link (optional, https://…)<input type="url" id="nLink" placeholder="https://"></label>
         <button class="btn pri" data-act="sendNotice">${ic('paper-plane-tilt')}Send</button>
+        <p class="note"><b>Anyone can read what is sent here</b>, also a message for one dairy only: never put activation codes, phone numbers or other private details in it. The Android app shows it too, so do not write a price or how to pay.</p>
         <p class="note">Shows as a pop-up when they open the app. Android phones also get it in the notification bar, within about 15 minutes, even when the app is closed. Windows shows it while the app is open. Each person sees it once; it stops showing after 30 days.</p></div></div>
       <div class="card"><h2>${ic('eye')}Preview</h2><div class="nprev"><div class="b">${ic('bell')}</div><h3 id="pvT">Title</h3><p id="pvB">Your message appears here.</p></div></div></div>
       <div class="card flush"><h2 style="padding:16px 18px 0">${ic('bell')}Sent</h2>${list.length ? `<table class="tbl"><thead><tr><th>Notification</th><th>Sent to</th><th>Sent</th><th></th></tr></thead><tbody>
@@ -402,7 +407,7 @@
     filter: el => { S.filter = el.dataset.v; render(); },
     codeFilter: el => { S.codeFilter = el.dataset.v; render(); },
     refresh: () => act(async () => { if (S.open) await loadLog(); }, 'Updated'),
-    open: (el, e) => { e.preventDefault(); openDairy(el.dataset.v); },
+    open: (el, e) => { e.preventDefault(); if (okUid(el.dataset.v)) openDairy(el.dataset.v); },
     close: () => { S.open = null; render(); },
     addTime: el => {
       const uid = S.open, m = +el.dataset.v, until = planBase(uid) + m * MONTH;

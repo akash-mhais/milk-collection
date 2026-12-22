@@ -1328,6 +1328,10 @@ html.theme-fade,html.theme-fade *{transition:background-color .3s ease,color .3s
 .segs i{font-style:normal;white-space:nowrap;position:relative;padding-left:.95em}
 .segs i::before{content:'·';position:absolute;left:.3em}
 
+/* Long lists: rows far down the list are only laid out and painted when they scroll into view. */
+.list>li:nth-child(n+20){content-visibility:auto;contain-intrinsic-size:auto 66px}
+@media print{.list>li{content-visibility:visible}}
+
 /* ---------- phones: everything fits the screen ---------- */
 .start .btn,.start-card .btn{max-width:100%;white-space:normal;height:auto;min-height:52px;padding-top:10px;padding-bottom:10px;line-height:1.25;text-align:center}
 .start-card{min-width:0;max-width:100%}

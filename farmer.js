@@ -7,8 +7,9 @@
   const $ = s => document.querySelector(s);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const num = v => { const n = parseFloat(v); return isFinite(n) ? n : 0; };
-  const r2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
-  const money = n => (r2(n) < 0 ? '−' : '') + '₹' + Math.abs(r2(n)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const r2 = n => { if (typeof n !== 'number' || !isFinite(n)) n = num(n); return Math.round((n + Number.EPSILON) * 100) / 100; };
+  const NF2 = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });   // built once, not per amount
+  const money = n => (r2(n) < 0 ? '−' : '') + '₹' + NF2.format(Math.abs(r2(n)));
   const qtyf = n => r2(n).toFixed(2);
   const sum = (arr, k) => r2(arr.reduce((s, x) => s + num(x[k]), 0));
   const ic = (name, cls = '') => `<svg class="ic${cls ? ' ' + cls : ''}" viewBox="0 0 256 256" aria-hidden="true">${ICONS[name] || ''}</svg>`;
@@ -22,10 +23,30 @@
   try { st = JSON.parse(localStorage.getItem(LS) || '{}') || {}; } catch (e) { st = {}; }
   const keep = () => { try { localStorage.setItem(LS, JSON.stringify(st)); } catch (e) { /* ignore */ } };
   const m = location.hash.match(/^#([A-Za-z0-9_-]{16,80})$/);
-  if (m && m[1] !== st.token) st = { token: m[1], lang: st.lang };
+  let newLink = '', dropTyped = false;
+  if (m && m[1].toLowerCase() !== st.token) {
+    if ((st.token && st.pin) || st.mode === 'google') newLink = m[1].toLowerCase();   // a login is saved here: ask before replacing it
+    else st = { token: m[1].toLowerCase(), lang: st.lang, theme: st.theme };
+  }
   if (m) { keep(); history.replaceState(null, '', location.pathname); }   // keep the secret out of the address bar
 
   let data = null, offline = false;
+  /** What a dairy published arrives from the network (or from an old saved copy). Bring it to the shape the screens
+      expect and drop damaged rows, so that a bad copy can never leave the farmer with a blank app. */
+  function tidy(j) {
+    if (!j || typeof j !== 'object' || Array.isArray(j) || !j.farmer || typeof j.farmer !== 'object') return null;
+    const str = (v, n = 80) => (typeof v === 'string' || typeof v === 'number' ? String(v) : '').slice(0, n);
+    const day = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(new Date(v + 'T00:00:00').getTime());
+    const rows = (a, ok) => (Array.isArray(a) ? a : []).filter(x => x && typeof x === 'object' && ok(x));
+    const f = j.farmer;
+    return {
+      ...j, dairy: str(j.dairy), lang: str(j.lang, 5), cycle: +j.cycle || 10, balance: num(j.balance), advance: num(j.advance), feedDue: num(j.feedDue), updated: num(j.updated),
+      farmer: { code: str(f.code, 20), name: str(f.name), village: str(f.village), type: f.type === 'buffalo' ? 'buffalo' : 'cow', photo: typeof f.photo === 'string' && /^data:image\//.test(f.photo) ? f.photo : '' },
+      milk: rows(j.milk, x => day(x.d)).map(x => ({ ...x, s: x.s === 'E' ? 'E' : 'M', q: num(x.q), r: num(x.r), a: num(x.a), f: str(x.f, 8), n: str(x.n, 8) })),
+      txns: rows(j.txns, x => day(x.d)).map(x => ({ ...x, t: str(x.t, 20), a: num(x.a), n: str(x.n, 200) })),
+      cycles: rows(j.cycles, x => day(x.from) && day(x.to))
+    };
+  }
   const ui = { fp: 'thisCycle', tab: 'home', err: '', busy: false, linkMode: false, lim: 25 };
 
   /* ---------- Google sign-in ---------- */
@@ -34,14 +55,14 @@
   function initAuth() {
     if (typeof firebase === 'undefined' || !cfg.apiKey) { gReady = true; return; }
     const sameSite = /\.(web\.app|firebaseapp\.com)$/.test(location.hostname);
-    firebase.initializeApp({ apiKey: cfg.apiKey, authDomain: sameSite ? location.hostname : cfg.authDomain, projectId: cfg.projectId, appId: cfg.appId });
-    fa = firebase.auth();
+    // A session of its own: a farmer signed in here must never be taken for a dairy by the dairy app on the same site.
+    const fapp = firebase.initializeApp({ apiKey: cfg.apiKey, authDomain: sameSite ? location.hostname : cfg.authDomain, projectId: cfg.projectId, appId: cfg.appId }, 'farmer');
+    fa = firebase.auth(fapp);
     if (cfg.emulator) fa.useEmulator(cfg.emulator, { disableWarnings: true });
     fa.useDeviceLanguage();
     fa.getRedirectResult().catch(e => { console.error(e); });
-    if (window.MilkNative && typeof GHand !== 'undefined') GHand.resume(tok => fa.signInWithCredential(firebase.auth.GoogleAuthProvider.credential(tok)).catch(e => { console.error(e); ui.err = 'authFail'; render(); }));
     if (typeof GNative !== 'undefined' && GNative.ok()) GNative.resume(tok => fa.signInWithCredential(firebase.auth.GoogleAuthProvider.credential(tok)).catch(e => { console.error(e); ui.err = 'authFail'; render(); }));
-    fa.onAuthStateChanged(async u => { gUser = u; gReady = true; if (u) await loadGoogle(); else { gEntries = null; if (st.mode === 'google') { data = null; } } render(); });
+    fa.onAuthStateChanged(async u => { gUser = u; gReady = true; if (u && !st.token) await loadGoogle(); else if (u) { /* a link and PIN are in use on this phone */ } else { gEntries = null; if (st.mode === 'google') { data = null; } } render(); });
   }
   // Inside the Android app Google sign-in is done by the phone itself, which hands back an ID token.
   const nativeGoogle = () => new Promise((res, rej) => {
@@ -55,7 +76,7 @@
       catch (e) { console.error(e); if (!/popup-closed/.test(e && e.code || '')) { ui.err = 'authFail'; ui.errCode = String(e && e.code || '').replace(/^auth\//, '') + (e && e.detail ? ': ' + e.detail : ''); render(); } }
       return;
     }
-    if (window.MilkNative && typeof GHand !== 'undefined') { GHand.start(); return; }   // older Android app: sign in through Chrome
+    if (window.MilkNative && !window.MilkDesktop) { ui.err = 'updateApp'; render(); return; }   // an older Android app: its Google sign-in is no longer offered
     if (window.MilkNative || window.MilkDesktop) { try { await nativeGoogle(); } catch (e) { if (!/popup-closed/.test(e.code || '')) { ui.err = 'authFail'; render(); } } return; }
     const p = new firebase.auth.GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' });
     if (standalone()) return fa.signInWithRedirect(p);
@@ -68,22 +89,27 @@
       const tok = await gUser.getIdToken(), key = String(gUser.email || '').toLowerCase().replace(/\./g, ',');
       const q = cfg.dbQuery || '';
       const res = await fetch(`${String(cfg.databaseURL || '').replace(/\/$/, '')}/fportal/${encodeURIComponent(key)}.json?${q}auth=${encodeURIComponent(tok)}`, { cache: 'no-store' });
-      const j = res.ok ? await res.json() : null;
-      gEntries = Object.entries(j || {}).map(([k, v]) => ({ k, ...v })).filter(x => x.farmer);
+      if (!res.ok) throw new Error('HTTP ' + res.status);   // a server or network problem is not "no data for this Gmail"
+      const j = await res.json();
+      gEntries = Object.entries(j && typeof j === 'object' ? j : {}).map(([k, v]) => { const x = tidy(v); return x && { ...x, k }; }).filter(Boolean);
       const pick = gEntries.find(x => x.k === st.gpick) || (gEntries.length === 1 ? gEntries[0] : null);
       if (pick) { data = pick; st.mode = 'google'; st.gpick = pick.k; st.cache = pick; offline = false; }
       else data = null;
     } catch (e) {
       console.error(e);
-      if (st.mode === 'google' && st.cache) { data = st.cache; offline = true; } else ui.err = 'syncOffline';
+      const old = st.mode === 'google' && tidy(st.cache);
+      if (old) { data = old; offline = true; } else ui.err = 'syncOffline';
     }
     ui.busy = false; keep(); render();
   }
   const lang = () => (I18N[st.lang] ? st.lang : I18N[data?.lang] ? data.lang : 'en');
   const t = k => (I18N[lang()] || {})[k] ?? I18N.en[k] ?? k;
   const locale = () => ({ en: 'en-IN', hi: 'hi-IN', mr: 'mr-IN', gu: 'gu-IN' }[lang()] || 'en-IN') + '-u-nu-latn';
-  const fdate = s => s ? new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short', year: 'numeric' }).format(toDate(s)) : '';
-  const fday = s => s ? new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short' }).format(toDate(s)) : '';
+  const DFS = new Map();
+  const dfmt = (loc, year) => { const k = loc + (year ? '|y' : ''); let f = DFS.get(k); if (!f) DFS.set(k, f = new Intl.DateTimeFormat(loc, year ? { day: 'numeric', month: 'short', year: 'numeric' } : { day: 'numeric', month: 'short' })); return f; };
+  const dshow = (s, year) => { if (!s) return ''; const d = toDate(s); return isNaN(d) ? String(s) : dfmt(locale(), year).format(d); };
+  const fdate = s => dshow(s, true);
+  const fday = s => dshow(s, false);
   const sess = s => t(s === 'M' ? 'morning' : 'evening');
   const HAPTIC_KEY = 'milk.haptics';
   const hapticsOn = () => { try { return localStorage.getItem(HAPTIC_KEY) !== 'off'; } catch (e) { return true; } };
@@ -112,11 +138,14 @@
       const key = (await sha(st.token + ':' + pin)).slice(0, 40);
       const q = cfg.dbQuery ? '?' + cfg.dbQuery.replace(/&$/, '') : '';
       const res = await fetch(`${String(cfg.databaseURL || '').replace(/\/$/, '')}/portal/${st.token}/${key}.json${q}`, { cache: 'no-store' });
-      const j = res.ok ? await res.json() : null;
-      if (j && j.farmer) { data = j; offline = false; st.pin = pin; st.cache = j; }
-      else { data = null; st.pin = ''; st.cache = null; ui.err = 'wrongPin'; }
+      if (!res.ok) throw new Error('HTTP ' + res.status);   // a server or network problem is not a wrong PIN
+      const j = tidy(await res.json());
+      if (j) { data = j; offline = false; st.pin = pin; st.cache = j; }
+      else { data = null; st.pin = ''; st.cache = null; ui.err = 'wrongPin'; dropTyped = true; }
     } catch (e) {
-      if (st.cache && st.pin === pin) { data = st.cache; offline = true; } else ui.err = 'syncOffline';
+      console.error(e);
+      const old = st.pin === pin && tidy(st.cache);
+      if (old) { data = old; offline = true; } else ui.err = 'syncOffline';
     }
     ui.busy = false; keep(); render();
   }
@@ -140,7 +169,7 @@
 
   function chart(milk) {
     const days = []; for (let i = 13; i >= 0; i--) days.push(addDays(today(), -i));
-    const tot = {}; for (const x of milk) tot[x.d + x.s] = (tot[x.d + x.s] || 0) + num(x.q);
+    const tot = Object.create(null); for (const x of milk) tot[x.d + x.s] = (tot[x.d + x.s] || 0) + num(x.q);
     const items = days.map(d => ({ d, m: tot[d + 'M'] || 0, e: tot[d + 'E'] || 0 })), max = Math.max(1, ...items.map(x => x.m + x.e));
     return `<div class="chart dense">${items.map(x => `<div class="col${x.d === today() ? ' on' : ''}"><span class="val"></span>
       <div class="bars"><i class="e" style="height:${(x.e / max * 100).toFixed(1)}%"></i><i class="m" style="height:${(x.m / max * 100).toFixed(1)}%"></i></div>
@@ -150,7 +179,7 @@
 
   function billHtml(c, part) {
     const f = data.farmer, pm = (data.milk || []).filter(x => x.d >= c.from && x.d <= c.to), pt = (data.txns || []).filter(x => x.d >= c.from && x.d <= c.to && x.t !== 'advance' && x.t !== 'feed');
-    const days = {}; for (const x of pm) { const d = (days[x.d] = days[x.d] || {}); (d[x.s] = d[x.s] || []).push(x); }
+    const days = Object.create(null); for (const x of pm) { const d = (days[x.d] = days[x.d] || {}); (d[x.s] = d[x.s] || []).push(x); }
     const span = Math.round((toDate(c.to) - toDate(c.from)) / 864e5) + 1;
     const dates = Array.from({ length: Math.min(31, Math.max(0, span)) }, (_, i) => addDays(c.from, i));
     const cells = list => {
@@ -293,9 +322,16 @@
     const trust = `<div class="trust"><span>${ic('cloud-off')}${esc(t('trustOffline'))}</span><span>${ic('lock')}${esc(t('trustSafe'))}</span><span>${ic('cow')}${esc(t('trustFarmer'))}</span></div>`;
     const card = (title, sub, inner) => `<div class="start fstart"><div class="start-card"><div class="brandrow"><img src="icons/logo.png" alt=""><span><b>${esc(t('app'))}</b><small>${esc(t('roleFarmer'))}</small></span></div>
         ${title ? `<h1 class="start-title">${esc(title)}</h1>` : ''}${sub ? `<p class="start-sub">${sub}</p>` : ''}${inner}</div></div>`;
-    if (data) html = view();
-    else if (gUser && gEntries && gEntries.length > 1) html = card(t('chooseDairy'), '', `<ul class="list">${gEntries.map(x => `<li class="tap" data-act="gpick" data-v="${esc(x.k)}"><span class="stat-ic">${ic('storefront')}</span><div class="grow"><b>${esc(x.dairy || t('app'))}</b><small>#${esc(x.farmer.code)} · ${esc(x.farmer.name)}</small></div>${ic('chevron-right', 'chev')}</li>`).join('')}</ul>`);
-    else if (gUser && !data && !ui.busy) html = card(t(ui.err || 'noGmailData'), `<b class="ink">${esc(gUser.email || '')}</b>`, `<p class="note center">${esc(t('noGmailHelp'))}</p>
+    if (newLink) html = card(t('haveLink'), esc(t('replaceLogin')), `<div class="actions fill"><button class="btn btn-primary" data-act="newLinkYes">${esc(t('continue'))}</button><button class="btn" data-act="newLinkNo">${esc(t('cancel'))}</button></div>`);
+    else if (data) {
+      try { html = view(); }
+      catch (err) {   // never a blank app: offer to load a fresh copy or sign out
+        console.error(err);
+        html = `<div class="narrow"><div class="card">${empty('circle-alert', t('errorGeneric'))}<div class="actions fill"><button class="btn btn-primary" data-act="refresh">${ic('refresh-cw')}${esc(t('refresh'))}</button><button class="btn" data-act="logout">${ic('log-out')}${esc(t('logout'))}</button></div></div></div>`;
+      }
+    }
+    else if (!st.token && gUser && gEntries && gEntries.length > 1) html = card(t('chooseDairy'), '', `<ul class="list">${gEntries.map(x => `<li class="tap" data-act="gpick" data-v="${esc(x.k)}"><span class="stat-ic">${ic('storefront')}</span><div class="grow"><b>${esc(x.dairy || t('app'))}</b><small>#${esc(x.farmer.code)} · ${esc(x.farmer.name)}</small></div>${ic('chevron-right', 'chev')}</li>`).join('')}</ul>`);
+    else if (!st.token && gUser && !data && !ui.busy) html = card(t(ui.err || 'noGmailData'), `<b class="ink">${esc(gUser.email || '')}</b>`, `<p class="note center">${esc(t('noGmailHelp'))}</p>
         <div class="actions fill"><button class="btn btn-primary" data-act="gload">${ic('refresh-cw')}${esc(t('refresh'))}</button><button class="btn" data-act="logout">${ic('log-out')}${esc(t('logout'))}</button></div>`);
     else if (!data && ui.busy) html = card('', '', empty('refresh-cw', t('syncing')));
     else if (!st.token && !ui.linkMode) html = `<div class="start fstart"><div class="start-card"><div class="brandrow"><img src="icons/logo.png" alt=""><span><b>${esc(t('app'))}</b><small>${esc(t('roleFarmer'))}</small></span></div>
@@ -316,7 +352,11 @@
         <button class="btn btn-primary btn-lg"${ui.busy ? ' disabled' : ''}>${esc(t(ui.busy ? 'syncing' : 'open'))}</button>
         <div class="actions fill"><button type="button" class="btn" data-act="forget">${esc(t('otherLink'))}</button></div></form>${trust}`);
     else html = view();
+    // A redraw that happens in the background (sign-in waking up, a notice arriving) must not wipe what is being typed.
+    const typed = dropTyped ? [] : [...$('#view').querySelectorAll('input[id]:not([type=checkbox])')].map(i => [i.id, i.value, document.activeElement === i]);
+    dropTyped = false;
     $('#view').innerHTML = `<div class="narrow">${html}</div>`;
+    for (const [id, v, focus] of typed) { const i = document.getElementById(id); if (i && v && !i.value) { i.value = v; if (focus) { try { i.focus(); } catch (e) { /* ignore */ } } } }
   }
 
   document.addEventListener('submit', e => {
@@ -350,6 +390,8 @@
     else if (a === 'gpick') { const x = (gEntries || []).find(e => e.k === v); if (x) { data = x; st.mode = 'google'; st.gpick = x.k; st.cache = x; keep(); render(); } }
     else if (a === 'linkMode') { ui.linkMode = true; ui.err = ''; render(); }
     else if (a === 'linkBack') { ui.linkMode = false; ui.err = ''; render(); }
+    else if (a === 'newLinkYes') { if (fa && gUser) fa.signOut(); st = { token: newLink, lang: st.lang, theme: st.theme }; newLink = ''; data = null; gEntries = null; ui.err = ''; keep(); render(); }
+    else if (a === 'newLinkNo') { newLink = ''; try { history.replaceState(history.state, '', location.pathname); } catch (er) { /* ignore */ } render(); }
     else if (a === 'forget') { st = { lang: st.lang }; data = null; ui.err = ''; keep(); render(); }
     else if (a === 'bill') {
       const c = data.cycles[+v], html = billHtml(c);
@@ -394,7 +436,7 @@
 
   const G_LOGO = '<svg class="glogo" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>';
   initAuth();
-  if (st.mode === 'google' && st.cache) data = st.cache;
+  if (st.mode === 'google' && st.cache) data = tidy(st.cache);
   render();
   if (st.mode !== 'google' && st.token && st.pin) load(st.pin);
   Pub.start(() => ({ role: 'farmer' }), () => { if (data && ui.tab === 'home' && !$('#dlg').open) render(); });

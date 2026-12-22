@@ -1,7 +1,17 @@
 'use strict';
+// If one of the app's files did not arrive (a dropped connection), say so and try once more instead of showing a broken screen.
+if ([typeof ICONS, typeof I18N, typeof Store, typeof Sync, typeof Pub].includes('undefined')) {
+  const tried = sessionStorage.getItem('milk.reload') === '1';
+  sessionStorage.setItem('milk.reload', tried ? '2' : '1');
+  const v = document.getElementById('view');
+  if (v) { v.textContent = ''; const p = document.createElement('p'); p.style.cssText = 'padding:32px 20px;text-align:center;font:16px system-ui'; p.textContent = 'My Dairy could not load fully. Check the internet connection. '; const b = document.createElement('button'); b.textContent = 'Try again'; b.style.cssText = 'display:block;margin:16px auto;padding:10px 22px;font:inherit'; b.onclick = () => location.reload(); p.appendChild(b); v.appendChild(p); }
+  if (!tried) setTimeout(() => location.reload(), 1200);
+  throw new Error('app files missing');
+}
+try { sessionStorage.removeItem('milk.reload'); } catch (e) { /* ignore */ }
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '10.3.1';
+const APP_VERSION = '10.4.0';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -13,13 +23,17 @@ const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())
 const today = () => ymd(new Date());
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const num = v => { const n = parseFloat(v); return isFinite(n) ? n : 0; };
-const r2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
-const money = n => (r2(n) < 0 ? '−' : '') + '₹' + Math.abs(r2(n)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const r2 = n => { if (typeof n !== 'number' || !isFinite(n)) n = num(n); return Math.round((n + Number.EPSILON) * 100) / 100; };   // text or a damaged value counts as its number, or 0
+// Formatters are built once: making a new one for every amount and date was the slowest part of long lists.
+const NF2 = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), NF0 = new Intl.NumberFormat('en-IN');
+const money = n => (r2(n) < 0 ? '−' : '') + '₹' + NF2.format(Math.abs(r2(n)));
 /** Big totals in narrow summary cards drop the paise so they fit: ₹61,140 instead of ₹61,140.14. */
-const rs0 = n => (r2(n) < 0 ? '−' : '') + '₹' + Math.round(Math.abs(n)).toLocaleString('en-IN');   // whole rupees, for big numbers
-const moneyShort = n => Math.abs(r2(n)) >= 10000 ? money(Math.round(n)).replace(/\.00$/, '') : money(n);
-const minus = n => money(-Math.abs(n) || 0);
+const rs0 = n => (r2(n) < 0 ? '−' : '') + '₹' + NF0.format(Math.round(Math.abs(r2(n))));   // whole rupees, for big numbers
+const moneyShort = n => Math.abs(r2(n)) >= 10000 ? money(Math.round(r2(n))).replace(/\.00$/, '') : money(n);
+const minus = n => money(-Math.abs(r2(n)) || 0);
 const qtyf = n => r2(n).toFixed(2);
+/** Litres x rate, worked in whole paise from the rounded figures the slip shows, so 1.05 L x 31.90 is 33.50 and never 33.49. */
+const amt2 = (qty, rate) => Math.round(Math.round(r2(qty) * 100) * Math.round(r2(rate) * 100) / 100) / 100;
 const sum = (arr, k) => r2(arr.reduce((s, x) => s + num(x[k]), 0));
 const ic = (name, cls = '') => `<svg class="ic${cls ? ' ' + cls : ''}" viewBox="0 0 256 256" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
@@ -40,14 +54,47 @@ function normalize(obj) {
   };
   if (!I18N[out.settings.lang]) out.settings.lang = 'en';
   if (!['auto', 'light', 'dark'].includes(out.settings.theme)) out.settings.theme = 'auto';
-  for (const k of ['farmers', 'milk', 'txns', 'expenses', 'sales', 'ptx', 'oadv', 'loans', 'stock', 'log']) if (!Array.isArray(out[k])) out[k] = [];
+  // Every list holds records only. Anything else (a damaged file, a half-written copy) is dropped here, once, on the
+  // way in, so that no screen ever has to cope with it.
+  for (const k of ['farmers', 'milk', 'txns', 'expenses', 'sales', 'ptx', 'oadv', 'loans', 'stock', 'log']) {
+    if (!Array.isArray(out[k])) out[k] = [];
+    else if (out[k].some(x => !x || typeof x !== 'object' || Array.isArray(x))) out[k] = out[k].filter(x => x && typeof x === 'object' && !Array.isArray(x));
+  }
+  tidyRecords(out);
   return out;
+}
+
+/** Brings records to the types the screens rely on. A healthy register passes through untouched; a damaged value
+    (from an old version, a hand-edited backup, a half-written copy) is repaired instead of breaking a screen.
+    Nothing is dropped and no amount is changed. */
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/, ID_OK = /^[\w-]{1,120}$/;
+const plainId = v => String(v).replace(/[^\w-]/g, '_').slice(0, 120) || 'fix';   // ids are letters, digits, dash and underscore only
+const TEXT_FIELDS = { farmers: ['name', 'code', 'village', 'phone', 'note'], milk: ['farmer'], txns: ['farmer', 'type', 'note'], expenses: ['category', 'note'], sales: ['buyer', 'note'], ptx: ['buyer', 'type', 'note'], oadv: ['person', 'type', 'note'], loans: ['farmer', 'note'], stock: ['item', 'note'] };
+function tidyRecords(o) {
+  const str = v => v == null ? '' : typeof v === 'object' ? '' : String(v);
+  let n = 0;
+  for (const k in TEXT_FIELDS) {
+    const fields = TEXT_FIELDS[k], dated = k !== 'farmers';
+    for (const r of o[k]) {
+      if (typeof r.id !== 'string' || !r.id) { r.id = r.id == null || typeof r.id === 'object' ? 'fix' + Date.now().toString(36) + (n++).toString(36) : String(r.id); }
+      if (!ID_OK.test(r.id)) r.id = plainId(r.id);
+      if (typeof r.farmer === 'string' && r.farmer && !ID_OK.test(r.farmer)) r.farmer = plainId(r.farmer);
+      if (dated && (typeof r.date !== 'string' || !DAY_RE.test(r.date))) r.date = ymd(new Date());
+      for (const f of fields) if (typeof r[f] !== 'string' && (r[f] !== undefined || f === 'farmer' || f === 'name' || f === 'code')) r[f] = str(r[f]);
+    }
+  }
+  for (const m of o.milk) if (m.session !== 'M' && m.session !== 'E') m.session = 'M';
+  for (const f of o.farmers) { if (f.type !== 'buffalo' && f.type !== 'cow') f.type = 'cow'; if (f.photo && !/^data:image\//.test(String(f.photo))) f.photo = ''; }
+  for (const e of o.log) { if (typeof e.t !== 'number' || !isFinite(e.t)) e.t = 0; if (typeof e.text !== 'string') e.text = str(e.text); }
+  if (![10, 15, 30].includes(+o.settings.billDays)) o.settings.billDays = 10;
+  for (const f of ['dairyName', 'receiptLine']) if (o.settings[f] != null && typeof o.settings[f] !== 'string') o.settings[f] = str(o.settings[f]);
 }
 
 /* ---------- storage ---------- */
 let db = blankDb();
 let recovered = false;
 function loadDb() {
+  idxGen++;
   const read = k => { try { const raw = Store.get(k); return raw ? normalize(JSON.parse(raw)) : null; } catch (e) { console.error(e); return null; } };
   const main = read(KEY);
   if (main) { db = main; promoteRates(); if (migrateAdvances()) persist(); lastSaved = JSON.stringify(db); return; }
@@ -57,6 +104,8 @@ function loadDb() {
 }
 
 function persist() {
+  idxGen++;
+  if (window.milkStale) return false;   // another window of the app has taken over: this one no longer writes
   if (Store.get(SNAP_DATE_KEY) !== today()) {     // once a day keep the register as it was before the first change
     const prev = Store.get(KEY);
     if (prev) { Store.set(SNAP_KEY, prev); keepCopy('day'); }
@@ -69,11 +118,15 @@ let lastSaved = '';
 // Theme, language and the backup date may change on a view-only register; nothing else may.
 const sansLocal = o => JSON.stringify({ ...o, settings: { ...o.settings, theme: undefined, lang: undefined, lastBackup: undefined } });
 const save = () => {
-  if (!Sync.plan().active && lastSaved && sansLocal(JSON.parse(lastSaved)) !== sansLocal(db)) return planBlocked();
+  idxGen++;
+  if (!Sync.plan().active && lastSaved && sansLocal(JSON.parse(lastSaved)) !== sansLocal(db)) { planBlocked(); return false; }
   logSettings(); persist(); render(); Sync.touch();
+  return true;
 };
+let blockedAt = 0;
 /** A change was tried after the plan ended: put the register back as saved and say how to continue. */
 function planBlocked() {
+  blockedAt = Date.now();
   loadDb(); markSettings(); closeDlg(); ui.editMilk = null; render();
   ask({ title: t('viewOnly'), text: t('viewOnlyNote'), ok: t('enterCode') }).then(go => { if (go) { ui.tab = 'more'; ui.sub = 'plan'; render(); } });
 }
@@ -117,6 +170,7 @@ async function keepCopy(why) {
 async function mergeRestore(obj, source) {
   await keepCopy('restore');
   const src = normalize(obj), wasEmpty = !db.farmers.length && !db.milk.length;
+  migrateAdvances(src);   // a backup from an older version is brought to today's way of keeping advances first
   let added = 0;
   for (const c of COLLS) {
     const have = new Set(db[c].map(x => x.id));
@@ -132,23 +186,45 @@ async function mergeRestore(obj, source) {
 const t = k => (I18N[db.settings.lang] || {})[k] ?? I18N.en[k] ?? k;
 const locale = () => ({ en: 'en-IN', hi: 'hi-IN', mr: 'mr-IN', gu: 'gu-IN' }[db.settings.lang] || 'en-IN') + '-u-nu-latn';
 const toDate = s => { const [y, m, d] = String(s).split('-').map(Number); return new Date(y, (m || 1) - 1, d || 1); };
-const fdate = s => s ? new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short', year: 'numeric' }).format(toDate(s)) : '';
-const fday = s => s ? new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short' }).format(toDate(s)) : '';
+const DFS = new Map();
+const dfmt = (loc, year) => { const k = loc + (year ? '|y' : ''); let f = DFS.get(k); if (!f) DFS.set(k, f = new Intl.DateTimeFormat(loc, year ? { day: 'numeric', month: 'short', year: 'numeric' } : { day: 'numeric', month: 'short' })); return f; };
+const dshow = (s, year) => { if (!s) return ''; const d = toDate(s); return isNaN(d) ? String(s) : dfmt(locale(), year).format(d); };   // a damaged date is shown as written, never an error
+const fdate = s => dshow(s, true);
+const fday = s => dshow(s, false);
 
 const ui = {
   tab: 'home', sub: '', fFilter: 'all', bFilter: 'all', date: today(), session: new Date().getHours() < 13 ? 'M' : 'E',
+  autoDay: true,   // the entry screen follows today's date and shift until the user picks another
   editMilk: null, rateTouched: false, search: '', acct: 'txn',
   billFrom: '', billTo: '', repFrom: '', repTo: '', form: null, lastSlip: null,
   bonFrom: '', bonTo: '', bonRate: '', rateType: 'cow', authTab: 'phone', otpFor: '', farmer: '', fTab: 'milk', fp: 'thisCycle', role: 'owner', rateEdit: 'now'
 };
 
 /* ---------- domain ---------- */
-const farmerById = id => db.farmers.find(f => f.id === id);
+/* ---------- entries grouped by farmer ----------
+   Home, Farmers, Bills and the reports need each farmer's milk and account entries. Reading the whole register once per
+   farmer made those screens slow on a big register, so the entries are grouped once and regrouped after any change. */
+let idxGen = 0;
+const IDX = { g: -1 }, NONE = Object.freeze([]);
+function idx() {
+  const m = db.milk, x = db.txns, f = db.farmers;
+  if (IDX.g === idxGen && IDX.m === m && IDX.x === x && IDX.f === f && IDX.ml === m.length && IDX.xl === x.length && IDX.fl === f.length) return IDX;
+  const fm = new Map(), ft = new Map(), fi = new Map(), dm = new Map();
+  for (const r of m) { const a = fm.get(r.farmer); if (a) a.push(r); else fm.set(r.farmer, [r]); const b = dm.get(r.date); if (b) b.push(r); else dm.set(r.date, [r]); }
+  for (const r of x) { const a = ft.get(r.farmer); if (a) a.push(r); else ft.set(r.farmer, [r]); }
+  for (const r of f) if (!fi.has(r.id)) fi.set(r.id, r);
+  return Object.assign(IDX, { g: idxGen, m, x, f, ml: m.length, xl: x.length, fl: f.length, fm, ft, fi, dm });
+}
+const milkOf = fid => idx().fm.get(fid) || NONE;
+const txnsOf = fid => idx().ft.get(fid) || NONE;
+/** Milk entries of one day, in the order they were written. Read only: copy before sorting. */
+const milkOn = date => idx().dm.get(date) || NONE;
+const farmerById = id => idx().fi.get(id);
 const farmerLabel = f => f ? `${f.code} · ${f.name}` : '—';
 const sessName = s => t(s === 'M' ? 'morning' : 'evening');
 const codeSort = (a, b) => (num(a.code) - num(b.code)) || String(a.code).localeCompare(String(b.code));
 const SESSION_ORDER = { M: 0, E: 1 };
-const byDate = (a, b) => a.date.localeCompare(b.date) || ((SESSION_ORDER[a.session] ?? 2) - (SESSION_ORDER[b.session] ?? 2));
+const byDate = (a, b) => String(a.date || '').localeCompare(String(b.date || '')) || ((SESSION_ORDER[a.session] ?? 2) - (SESSION_ORDER[b.session] ?? 2));
 
 /** Rate table text: one "fat rate" pair per line, separated by space, tab, = or : */
 function parseTable(text) {
@@ -173,28 +249,29 @@ const DUES = { adv: ['advance', 'advcut', 'cut-'], feed: ['feed', 'feedcut', 'fc
 const tsum = arr => r2(arr.reduce((a, x) => a + (x.type === 'bonus' ? -1 : GIVEN.has(x.type) ? 0 : 1) * num(x.amount), 0));
 /** What a farmer still has to return of an advance ('adv') or of feed taken ('feed'), optionally as at a date. */
 function dueLeft(kind, fid, upto) {
-  const [given, cutT] = DUES[kind], ok = t => x => x.farmer === fid && x.type === t && (!upto || x.date <= upto);
-  return r2(sum(db.txns.filter(ok(given)), 'amount') - sum(db.txns.filter(ok(cutT)), 'amount'));
+  const [given, cutT] = DUES[kind]; let g = 0, c = 0;
+  for (const x of txnsOf(fid)) if (!upto || x.date <= upto) { if (x.type === given) g += num(x.amount); else if (x.type === cutT) c += num(x.amount); }
+  return r2(r2(g) - r2(c));
 }
 const advLeft = (fid, upto) => dueLeft('adv', fid, upto);
 const feedLeft = (fid, upto) => dueLeft('feed', fid, upto);
 /** One-time conversions from older versions. Every farmer's payable balance stays exactly the same. */
-function migrateAdvances() {
-  const v = +db.settings.advModel || 1;
+function migrateAdvances(d = db) {
+  const v = +d.settings.advModel || 1;
   if (v >= 3) return false;
-  const add = [], has = id => db.txns.some(y => y.id === id);
+  const add = [], has = id => d.txns.some(y => y.id === id);
   if (v < 2) {   // advances used to come off the balance at once
-    for (const x of db.txns) {
+    for (const x of d.txns) {
       if (x.loan) x.type = 'advcut';
       else if (x.type === 'deduction' && x.item) x.type = 'feed';
       else if (x.type === 'advance' && !has('cut-old-' + x.id)) add.push({ id: 'cut-old-' + x.id, date: x.date, farmer: x.farmer, type: 'advcut', amount: x.amount, note: '' });
     }
-    for (const l of db.loans) if (!has('adv-' + l.id)) add.push({ id: 'adv-' + l.id, date: l.date, farmer: l.farmer, type: 'advance', amount: l.amount, note: l.note || '' });
-    db.loans = [];
+    for (const l of d.loans) if (!has('adv-' + l.id)) add.push({ id: 'adv-' + l.id, date: l.date, farmer: l.farmer, type: 'advance', amount: l.amount, note: l.note || '' });
+    d.loans = [];
   }
   // feed used to come off the balance at once: record it as already recovered in full
-  for (const x of db.txns) if (x.type === 'feed' && !has('fcut-old-' + x.id)) add.push({ id: 'fcut-old-' + x.id, date: x.date, farmer: x.farmer, type: 'feedcut', amount: x.amount, note: '' });
-  db.txns.push(...add); db.settings.advModel = 3;
+  for (const x of d.txns) if (x.type === 'feed' && !has('fcut-old-' + x.id)) add.push({ id: 'fcut-old-' + x.id, date: x.date, farmer: x.farmer, type: 'feedcut', amount: x.amount, note: '' });
+  d.txns.push(...add); d.settings.advModel = 3;
   return true;
 }
 /* Fat x SNF rate chart: rc.grid = { f0, s0, cells } with fat and SNF counted in tenths (3.5 -> 35). */
@@ -234,12 +311,17 @@ function rateOf(rc, fat, snf) {
   return r > 0 ? r2(r) : 0;
 }
 /** The rates that apply on a date: an upcoming chart takes over from its start date. */
-const ratesOn = (type, date) => { const rc = db.settings.rates[type] || db.settings.rates.cow, up = rc.upcoming; return up && up.cfg && (date || today()) >= up.from ? up.cfg : rc; };
+const ratesOn = (type, date) => {
+  const rc = db.settings.rates[type] || db.settings.rates.cow, up = rc.upcoming;
+  if (up && up.cfg && (date || today()) >= up.from) return up.cfg;
+  if (rc.prev && rc.prev.cfg && date && date < rc.prev.until) return rc.prev.cfg;   // a missed entry for a day before the change
+  return rc;
+};
 const calcRate = (type, fat, snf, date) => rateOf(ratesOn(type, date), fat, snf);
 /** The chart the rate screen is editing: the current one, or the scheduled one. */
 const rcCur = () => { const rc = db.settings.rates[ui.rateType]; return ui.rateEdit === 'next' && rc.upcoming ? rc.upcoming.cfg : rc; };
 function promoteRates() {   // once a scheduled chart's date arrives it becomes the current chart
-  for (const k of ['cow', 'buffalo']) { const up = db.settings.rates[k].upcoming; if (up && up.cfg && today() >= up.from) db.settings.rates[k] = { ...blankRates(), ...up.cfg }; }
+  for (const k of ['cow', 'buffalo']) { const up = db.settings.rates[k].upcoming; if (up && up.cfg && today() >= up.from) { const { upcoming, prev, ...was } = db.settings.rates[k]; db.settings.rates[k] = { ...blankRates(), ...up.cfg, prev: { until: up.from, cfg: was } }; } }
 }
 const clrMode = () => db.settings.quality === 'clr';
 /** SNF from a lactometer reading: CLR / 4 + 0.25 x fat + 0.44. */
@@ -248,8 +330,8 @@ const ratesConfigured = () => ['cow', 'buffalo'].some(k => calcRate(k, 4, 8.5) >
 
 /** Amount the dairy owes the farmer. Negative means the farmer owes the dairy. */
 function balance(fid, before) {
-  const ok = x => x.farmer === fid && (!before || x.date < before);
-  return r2(sum(db.milk.filter(ok), 'amount') - tsum(db.txns.filter(ok)));
+  const ok = x => !before || x.date < before;
+  return r2(sum(milkOf(fid).filter(ok), 'amount') - tsum(txnsOf(fid).filter(ok)));
 }
 
 function cyclePeriod(d = new Date()) {
@@ -262,8 +344,8 @@ function cyclePeriod(d = new Date()) {
 }
 
 function billFor(f, from, to) {
-  const inP = x => x.farmer === f.id && x.date >= from && x.date <= to;
-  const pm = db.milk.filter(inP).sort(byDate), pt = db.txns.filter(inP).sort(byDate);
+  const inP = x => x.date >= from && x.date <= to;
+  const pm = milkOf(f.id).filter(inP).sort(byDate), pt = txnsOf(f.id).filter(inP).sort(byDate);
   const opening = balance(f.id, from);
   const litres = sum(pm, 'qty'), milkAmt = sum(pm, 'amount');
   const of = k => sum(pt.filter(x => x.type === k), 'amount');
@@ -272,19 +354,19 @@ function billFor(f, from, to) {
 }
 /** Read-only copy of one farmer's last three months, published for the farmer page. */
 function portalPayload(f) {
-  const since = addDays(today(), -92), mine = x => x.farmer === f.id && x.date >= since;
+  const since = addDays(today(), -92), mine = x => x.date >= since;
   const cycles = []; let p = cyclePeriod();
   for (let i = 0; i < 9; i++) {
     const b = billFor(f, p[0], p[1]);
-    if (b.pm.length || b.pt.length) cycles.push({ from: p[0], to: p[1], litres: b.litres, milk: b.milkAmt, bonus: b.bonus, ded: r2(b.ded + b.fcut + b.cut), cut: b.cut, fcut: b.fcut, oded: b.ded, paid: b.paid, opening: b.opening, net: b.net });
+    if (p[1] >= since && (b.pm.length || b.pt.length)) cycles.push({ from: p[0], to: p[1], litres: b.litres, milk: b.milkAmt, bonus: b.bonus, ded: r2(b.ded + b.fcut + b.cut), cut: b.cut, fcut: b.fcut, oded: b.ded, paid: b.paid, opening: b.opening, net: b.net });
     p = cyclePeriod(toDate(addDays(p[0], -1)));
   }
   return {
     v: 1, dairy: db.settings.dairyName || '', lang: db.settings.lang, cycle: +db.settings.billDays,
     farmer: { code: f.code, name: f.name, village: f.village || '', type: f.type || 'cow', photo: f.photo || '' },
     balance: balance(f.id), advance: advLeft(f.id), feedDue: feedLeft(f.id),
-    milk: db.milk.filter(mine).sort(byDate).map(m => ({ d: m.date, s: m.session, q: num(m.qty), f: m.fat || '', n: m.snf || '', r: num(m.rate), a: num(m.amount) })),
-    txns: db.txns.filter(mine).sort(byDate).map(x => ({ d: x.date, t: x.type, a: num(x.amount), n: x.note || '' })),
+    milk: milkOf(f.id).filter(mine).sort(byDate).map(m => ({ d: m.date, s: m.session, q: num(m.qty), f: m.fat || '', n: m.snf || '', r: num(m.rate), a: num(m.amount) })),
+    txns: txnsOf(f.id).filter(mine).sort(byDate).map(x => ({ d: x.date, t: x.type, a: num(x.amount), n: x.note || '' })),
     cycles
   };
 }
@@ -390,8 +472,19 @@ const STAFF_TABS = ['home', 'entry', 'farmers'];
 const STAFF_OK = new Set(['homePend', 'remind', 'showMore', 'tab', 'session', 'day', 'picker', 'pick', 'saveMilk', 'editMilk', 'openMilk', 'cancelEdit', 'addFarmer', 'closeDlg', 'passbook', 'farmerBack',
   'fp', 'toggleTheme', 'waSlip', 'shiftPrint', 'shiftShare', 'lockNow', 'photoPick', 'photoClear', 'fFilter', 'btPrint', 'kp', 'homeShift', 'btShift', 'btUse', 'btChoose', 'btOpenSettings']);
 let hiddenAt = 0;
+/** Today's date and the current shift, for the entry screen. An app left open since the morning must not
+    write the evening's milk under "Morning", or tomorrow's milk under today's date. */
+function freshDay() {
+  if (!ui.autoDay || ui.editMilk) return false;
+  const d = today(), s = new Date().getHours() < 13 ? 'M' : 'E';
+  if (ui.date === d && ui.session === s) return false;
+  ui.date = d; ui.session = s; return true;
+}
+/** While locked, nothing behind the lock can be reached with the keyboard either. */
+const lockInert = on => { for (const id of ['nav', 'top', 'view']) { const e = $('#' + id); if (e) e.inert = on; } };
 function showLock(msg = '') {
   for (const d of [$('#dlg'), $('#ask')]) if (d.open) d.close();
+  lockInert(true);
   const el = $('#lock'); el.hidden = false;
   el.innerHTML = `<form id="lockForm" class="lockbox" novalidate><span class="logo">${ic('lock')}</span><h2>${esc(db.settings.dairyName || t('app'))}</h2><p>${esc(t('enterAppPin'))}</p>
     <input id="lockPin" class="big" type="password" inputmode="numeric" autocomplete="off" maxlength="8" aria-label="PIN">
@@ -401,7 +494,8 @@ function showLock(msg = '') {
 async function tryUnlock() {
   const c = lockCfg(), h = await pinHash($('#lockPin').value.trim());
   if (h === c.owner) ui.role = 'owner'; else if (c.staff && h === c.staff) ui.role = 'staff'; else return showLock(t('wrongAppPin'));
-  $('#lock').hidden = true; $('#lock').innerHTML = '';
+  $('#lock').hidden = true; $('#lock').innerHTML = ''; lockInert(false);
+  NAV.length = 0;   // Back must not lead a staff member to a screen the owner had open
   if (isStaff() && !STAFF_TABS.includes(ui.tab)) ui.tab = 'home';
   ui.sub = ''; ui.farmer = ''; render();
 }
@@ -422,6 +516,7 @@ function device() {
 /** A record as kept in history: a copy, without the photo (too big). */
 const slim = x => { if (!x) return x; const o = JSON.parse(JSON.stringify(x)); if (o.photo) o.photo = '[photo]'; return o; };
 function logChange(act, kind, text, extra = {}) {
+  idxGen++;
   const e = { id: uid(), t: Date.now(), who: ui.role || 'owner', dev: device().name, act, kind, text: String(text).slice(0, 400) };
   for (const k of ['coll', 'ref', 'refs', 'before', 'after']) if (extra[k] != null) e[k] = extra[k];
   db.log.push(e);
@@ -456,10 +551,18 @@ function logSettings() {
   for (const k of new Set([...Object.keys(old), ...Object.keys(cur)])) {
     const p = JSON.stringify(old[k] ?? null), q = JSON.stringify(cur[k] ?? null);
     if (p === q) continue;
-    if (k === 'rates') { for (const ty of ['cow', 'buffalo']) if (JSON.stringify(old.rates?.[ty]) !== JSON.stringify(cur.rates?.[ty])) parts.push(`${t('rateChart')} (${t(ty)})`); }
+    if (k === 'rates') {   // only the chart that changed is kept (both together were too big, so nothing was kept before)
+      for (const ty of ['cow', 'buffalo']) {
+        const a = JSON.stringify(old.rates?.[ty] ?? null), b = JSON.stringify(cur.rates?.[ty] ?? null);
+        if (a === b) continue;
+        parts.push(`${t('rateChart')} (${t(ty)})`);
+        if (a.length + b.length < 60000) { (before.rates ||= {})[ty] = JSON.parse(a); (after.rates ||= {})[ty] = JSON.parse(b); }
+      }
+      continue;
+    }
     else if (k === 'logo') parts.push(t('dairyLogo'));
     else { const lb = { dairyName: 'dairyName', receiptLine: 'receiptLine', billDays: 'billCycle', slipVia: 'slipVia', quality: 'qualityBy' }[k]; parts.push(`${t(lb || k)}: ${String(old[k] ?? '–').slice(0, 30) || '–'} → ${String(cur[k] ?? '–').slice(0, 30) || '–'}`); }
-    if (k !== 'logo' && p.length + q.length < 12000) { before[k] = old[k] ?? null; after[k] = cur[k] ?? null; }
+    if (k !== 'logo' && p.length + q.length < 12000) { before[k] = JSON.parse(p); after[k] = JSON.parse(q); }   // copies, so later changes cannot rewrite history
   }
   logChange('settings', 'settings', parts.join(' · '), Object.keys(before).length ? { before, after } : {});
 }
@@ -691,6 +794,7 @@ function buzz(kind = 'tap') {
   } catch { /* vibration is optional */ }
 }
 function notify(msg, kind = 'ok', btnLabel, act) {
+  if (kind !== 'error' && Date.now() - blockedAt < 400) return;   // the change was not saved (view-only): do not say it was
   buzz(kind === 'error' ? 'error' : 'ok');
   const el = $('#toast'), host = [$('#ask'), $('#dlg')].find(d => d?.open) || document.body;
   if (el.parentElement !== host) host.appendChild(el);
@@ -736,7 +840,9 @@ function download(name, text, type) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 function csv(rows, name) {
-  const text = rows.map(r => r.map(v => '"' + String(v ?? '').replace(/"/g, '""') + '"').join(',')).join('\r\n');
+  // Typed text must never run as a spreadsheet formula. Plain numbers are left alone.
+  const cell = v => { const x = String(v ?? ''); return typeof v === 'string' && /^[\t\r ]*[=+\-@]/.test(x) && !/^[-+]?\d+(\.\d+)?$/.test(x) ? "'" + x : x; };
+  const text = rows.map(r => r.map(v => '"' + cell(v).replace(/"/g, '""') + '"').join(',')).join('\r\n');
   download(name, '﻿' + text, 'text/csv;charset=utf-8;');
 }
 function whatsapp(phone, text) {
@@ -838,7 +944,7 @@ const milkRow = (m, act = 'editMilk') => { const f = farmerById(m.farmer); retur
   <li class="tap${m.id === ui.editMilk ? ' sel' : ''}" data-act="${act}" data-id="${m.id}"><span class="code num">${esc(f?.code ?? '?')}</span>
     <div class="grow"><b>${esc(f?.name ?? '—')}</b><small class="num segs"><span>${[`${qtyf(m.qty)} L`, m.fat ? `${esc(t('fat'))} ${esc(m.fat)}` : '', m.snf ? `${esc(t('snf'))} ${esc(m.snf)}` : '', money(m.rate)].filter(Boolean).map(x => `<i>${x}</i>`).join('')}</span></small></div>
     <div class="amt num">${money(m.amount)}</div></li>`; };
-const pendingFor = (date, session) => { const done = new Set(db.milk.filter(m => m.date === date && m.session === session).map(m => m.farmer)); return [...db.farmers].sort(codeSort).filter(f => !done.has(f.id) && f.status !== 'inactive'); };
+const pendingFor = (date, session) => { const done = new Set(milkOn(date).filter(m => m.session === session).map(m => m.farmer)); return [...db.farmers].sort(codeSort).filter(f => !done.has(f.id) && f.status !== 'inactive'); };
 const pendingHtml = (pend, limit) => pend.length
   ? `<div class="chips wrap">${pend.slice(0, limit).map(f => `<button class="chip" data-act="pick" data-id="${f.id}"><b class="num">${esc(f.code)}</b>${esc(f.name)}</button>`).join('')}${pend.length > limit ? `<span class="chip ghost num">+${pend.length - limit}</span>` : ''}</div>`
   : `<p class="done">${ic('circle-check')}<span>${esc(t('allDone'))}</span></p>`;
@@ -865,7 +971,7 @@ function phoneHome({ td, tl, yl, sess, active, staff, pend, cf, ct, diff, farmer
   };
   const days = Math.round((toDate(ct) - toDate(cf)) / 864e5) + 1, gone = Math.round((toDate(td) - toDate(cf)) / 864e5) + 1;
   const left = Math.max(0, days - gone);
-  const week = []; for (let i = 6; i >= 0; i--) { const d = addDays(td, -i); week.push({ d, q: sum(db.milk.filter(m => m.date === d), 'qty') }); }
+  const week = []; for (let i = 6; i >= 0; i--) { const d = addDays(td, -i); week.push({ d, q: sum(milkOn(d), 'qty') }); }
   const wmax = Math.max(1, ...week.map(x => x.q)), wd = new Intl.DateTimeFormat(locale(), { weekday: 'narrow' });
   const wavg = week.reduce((a, x) => a + x.q, 0) / 7;
   const recent = db.milk.slice(-3).reverse();
@@ -921,7 +1027,7 @@ VIEWS.home = () => {
        <button class="btn" data-act="demoLoad">${ic('users')}${esc(t('demoLoad'))}</button>
        ${Sync.configured() && !Sync.signedIn() ? `<button class="btn" data-act="goSub" data-v="sync">${ic('cloud')}${esc(t('haveAccount'))}</button>` : ''}`)}</div></div>`;
   }
-  const td = today(), yd = addDays(td, -1), tl = db.milk.filter(m => m.date === td), yl = db.milk.filter(m => m.date === yd);
+  const td = today(), yd = addDays(td, -1), tl = milkOn(td), yl = milkOn(yd);
   const sess = new Date().getHours() < 13 ? 'M' : 'E', osess = sess === 'M' ? 'E' : 'M';
   const sl = tl.filter(m => m.session === sess), ol = tl.filter(m => m.session === osess);
   const active = db.farmers.filter(f => f.status !== 'inactive').length, staff = isStaff();
@@ -985,7 +1091,7 @@ VIEWS.entry = () => {
     return `<div class="narrow"><div class="card">${empty('users', t('noFarmers'),
       `<button class="btn btn-primary" data-act="addFarmer">${ic('user-plus')}${esc(t('addFarmer'))}</button>`)}</div></div>`;
   }
-  const list = db.milk.filter(m => m.date === ui.date && m.session === ui.session);
+  const list = milkOn(ui.date).filter(m => m.session === ui.session);
   const pend = pendingFor(ui.date, ui.session);
   const kp = kpOn(), nf = kp ? 'type="text" inputmode="none"' : 'type="number" inputmode="decimal"';
   const key = (v, label) => `<button type="button" data-act="kp" data-v="${v}"${label ? ` aria-label="${esc(label)}"` : ''}>${v === 'del' ? '<svg class="ic ln" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6-7z"/><path d="m12 9 6 6m0-6-6 6"/></svg>' : v}</button>`;
@@ -1060,7 +1166,7 @@ function farmerListHtml() {
     .filter(([, b]) => ui.fFilter === 'all' || (ui.fFilter === 'pay' ? b > 0 : b < 0));
   if (!list.length) return empty(db.farmers.length ? 'search' : 'users', t(db.farmers.length ? 'noMatch' : 'noFarmers'));
   const td = today(), sess = new Date().getHours() < 13 ? 'M' : 'E', tm = {};
-  for (const m of db.milk) if (m.date === td) (tm[m.farmer] ||= []).push(m);
+  for (const m of milkOn(td)) (tm[m.farmer] ||= []).push(m);
   return `<ul class="list">${list.map(([f, b]) => {
     const ms = tm[f.id] || [], inSess = ms.some(m => m.session === sess);
     const badge = f.status === 'inactive' ? `<span class="badge neg">${esc(t('st_inactive'))}</span>`
@@ -1074,7 +1180,7 @@ function farmerListHtml() {
 }
 
 function farmerPeriods(f) {
-  const first = [...db.milk, ...db.txns].filter(x => x.farmer === f.id).reduce((a, x) => x.date < a ? x.date : a, today());
+  const first = [...milkOf(f.id), ...txnsOf(f.id)].reduce((a, x) => x.date < a ? x.date : a, today());
   return { ...billPresets(), allTime: [first, today()] };
 }
 const profHead = f => `<div class="phead">${avatar(f)}<div class="grow" style="min-width:0"><h2>${esc(f.name)}</h2>
@@ -1084,7 +1190,7 @@ const secH = (title, extra = '') => `<div class="sec-h"><h3>${esc(title)}</h3>${
 const qaBtn = (icon, label, go) => `<button class="qa2"${go}>${ic(icon)}<span>${esc(label)}</span></button>`;
 function staffProfile(f) {
   const periods = farmerPeriods(f), [from, to] = periods[ui.fp] || periods.thisCycle;
-  const ms = db.milk.filter(x => x.farmer === f.id && x.date >= from && x.date <= to).sort(byDate).reverse();
+  const ms = milkOf(f.id).filter(x => x.date >= from && x.date <= to).sort(byDate).reverse();
   return `<div class="narrow"><button class="back" data-act="farmerBack">${ic('arrow-left')}${esc(t('farmers'))}</button>
     ${profHead(f)}
     <div class="qa2grid">${qaBtn('plus', t('newEntry'), ` data-act="pick" data-id="${f.id}"`)}</div>
@@ -1098,8 +1204,8 @@ function staffProfile(f) {
 function farmerProfile(f) {
   if (isStaff()) return staffProfile(f);
   const periods = farmerPeriods(f), [from, to] = periods[ui.fp] || periods.thisCycle;
-  const inP = x => x.farmer === f.id && x.date >= from && x.date <= to;
-  const ms = db.milk.filter(inP).sort(byDate).reverse(), ts = db.txns.filter(inP).sort(byDate).reverse();
+  const inP = x => x.date >= from && x.date <= to;
+  const ms = milkOf(f.id).filter(inP).sort(byDate).reverse(), ts = txnsOf(f.id).filter(inP).sort(byDate).reverse();
   const bal = balance(f.id), litres = sum(ms, 'qty'), amt = sum(ms, 'amount');
   const wavg = k => { const r = ms.filter(m => num(m[k]) > 0), w = sum(r, 'qty'); return w ? (r.reduce((a, m) => a + num(m[k]) * num(m.qty), 0) / w).toFixed(k === 'rate' ? 2 : 1) : '–'; };
   const tabs = [['milk', 'milkTab', 'droplet'], ['account', 'accountTab', 'hand-coins'], ['bills', 'bills', 'receipt-text'], ['details', 'detailsTab', 'user-circle']];
@@ -1277,7 +1383,6 @@ async function authRun(fn) {
 // A short code after the message (for example "(native-no-reply)") tells support what went wrong.
 const authCode = e => { const c = String(e && e.code || '').replace(/^auth\//, ''); return c && !/^(invalid-credential|wrong-password|user-not-found|invalid-email|email-already-in-use|weak-password)$/.test(c) ? ` (${c}${e.detail ? ': ' + e.detail : ''})` : ''; };
 window.addEventListener('milk-auth-error', e => notify(t(e.detail.m) + authCode(e.detail), 'error'));
-window.addEventListener('milk-auth-wait', () => setTimeout(() => notify(t('gChrome')), 600));
 function authEmail(kind) {
   const email = $('#aEmail').value.trim(), pw = $('#aPass').value;
   if (!email) { notify(t('authBad'), 'error'); return $('#aEmail').focus(); }
@@ -1294,7 +1399,7 @@ const loanLeft = l => r2(num(l.amount) - sum(db.txns.filter(x => x.loan === l.id
 const personKey = n => String(n || '').trim().toLowerCase();
 function people() {
   const m = new Map();
-  for (const x of [...db.oadv].sort((a, b) => a.date.localeCompare(b.date))) {
+  for (const x of [...db.oadv].sort(byDate)) {
     const k = personKey(x.person); if (!k) continue;
     const o = m.get(k) || m.set(k, { name: String(x.person).trim(), take: 0, cut: 0 }).get(k);
     o[x.type === 'ocut' ? 'cut' : 'take'] += num(x.amount);
@@ -1323,7 +1428,7 @@ SUBS.accounts = () => {
     return Object.entries(m).sort((a, b) => a[0].localeCompare(b[0]));
   };
   const F = FORMS[ui.acct];
-  const rows = [...db[F.store]].sort((a, b) => b.date.localeCompare(a.date));
+  const rows = [...db[F.store]].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
   const line = {
     txn: x => [farmerLabel(farmerById(x.farmer)), [t('s_' + x.type), x.note].filter(Boolean).join(' · ')],
     expense: x => [t('cat_' + x.category), x.note],
@@ -1382,7 +1487,7 @@ SUBS.bonus = () => {
 };
 function bonusRows() {
   const rate = num(ui.bonRate);
-  return [...db.farmers].sort(codeSort).map(f => { const l = sum(db.milk.filter(m => m.farmer === f.id && m.date >= ui.bonFrom && m.date <= ui.bonTo), 'qty'); return { f, l, amt: r2(l * rate) }; }).filter(x => x.l > 0);
+  return [...db.farmers].sort(codeSort).map(f => { const l = sum(milkOf(f.id).filter(m => m.date >= ui.bonFrom && m.date <= ui.bonTo), 'qty'); return { f, l, amt: r2(l * rate) }; }).filter(x => x.l > 0);
 }
 function bonusListHtml() {
   const rows = bonusRows();
@@ -1392,7 +1497,7 @@ function bonusListHtml() {
     <button class="btn btn-primary btn-lg" data-act="addBonus"${sum(rows, 'amt') > 0 ? '' : ' disabled'}>${ic('check')}${esc(t('addBonus'))}</button>`;
 }
 function shiftData() {
-  const list = db.milk.filter(m => m.date === ui.date && m.session === ui.session).sort((a, b) => codeSort(farmerById(a.farmer) || {}, farmerById(b.farmer) || {}));
+  const list = milkOn(ui.date).filter(m => m.session === ui.session).sort((a, b) => codeSort(farmerById(a.farmer) || {}, farmerById(b.farmer) || {}));
   const avg = k => { const r = list.filter(m => num(m[k]) > 0), w = sum(r, 'qty'); return w ? (r.reduce((a, m) => a + num(m[k]) * num(m.qty), 0) / w).toFixed(2) : '–'; };
   return { list, litres: sum(list, 'qty'), amount: sum(list, 'amount'), fat: avg('fat'), snf: avg('snf') };
 }
@@ -1489,6 +1594,8 @@ function loadDemo() {
 }
 function removeDemo() {
   const keep = x => !String(x.id).startsWith('demo-');
+  const demoF = new Set(db.farmers.filter(f => !keep(f)).map(f => f.id));   // what was entered for demo farmers goes with them
+  for (const k of ['milk', 'txns', 'loans']) db[k] = db[k].filter(x => !demoF.has(x.farmer));
   for (const k of ['farmers', 'milk', 'txns', 'expenses', 'sales']) db[k] = db[k].filter(keep);
   if (db.settings.dairyName === 'Demo Dairy') db.settings.dairyName = '';
 }
@@ -1512,7 +1619,7 @@ function histListHtml() {
     if (dk !== day) { html += `${day ? '</ul></div>' : ''}<div class="sec-h"><h3>${esc(fdate(dk))}</h3></div><div class="card flush"><ul class="list hist">`; day = dk; }
     const undo = canUndo(x) ? `<button class="btn btn-sm" data-act="histUndo" data-id="${esc(x.id)}">${ic(x.act === 'delete' ? 'refresh-cw' : x.act === 'add' ? 'trash-2' : 'arrow-left')}${esc(t(x.act === 'delete' ? 'putBack' : x.act === 'add' ? 'removeIt' : 'undoChange'))}</button>` : '';
     html += `<li><span class="stat-ic${cls}">${ic(icn)}</span>
-      <div class="grow"><b>${esc(t(lb))}${x.act === 'settings' ? '' : ' · ' + esc(t('k_' + x.kind))}</b><small class="wrap">${esc(x.text)}</small>
+      <div class="grow"><b>${esc(t(lb))}${x.act === 'settings' || !x.kind ? '' : ' · ' + esc(t('k_' + x.kind))}</b><small class="wrap">${esc(x.text)}</small>
         <small>${esc(tf.format(d))} · ${esc(t(x.who === 'staff' ? 'staff' : 'owner'))}${x.dev ? ' · ' + esc(x.dev) : ''}</small>${undo ? `<div class="hundo">${undo}</div>` : ''}</div></li>`;
   }
   return html + '</ul></div>' + moreBtn(rows.length);
@@ -1529,6 +1636,7 @@ function planCard() {
 const PLAN_NAG = 'milk.planNag';
 /** In the last 7 days of the trial or plan (or once it has ended): a pop-up on the home screen, at most once a day. */
 function planNag() {
+  if (!$('#lock').hidden) return;
   const p = Sync.plan();
   if (p.pending || isStaff() || ui.start || ui.tab !== 'home' || (p.active && p.daysLeft > 7)) return;
   if ($('#dlg').open || $('#ask').open || document.querySelector('#pubDlg[open]')) return;
@@ -1581,7 +1689,7 @@ function lockCard() {
 
 SUBS.backup = () => `<div class="card">${hic('database-backup', t('backup'))}
     <p class="note">${esc(t('dataNote'))}</p>
-    <p class="note">${esc(t('lastBackup'))}: <b class="ink">${db.settings.lastBackup ? esc(fdate(db.settings.lastBackup.slice(0, 10))) : esc(t('never'))}</b></p>
+    <p class="note">${esc(t('lastBackup'))}: <b class="ink">${db.settings.lastBackup ? esc(fdate(isNaN(new Date(db.settings.lastBackup)) ? '' : ymd(new Date(db.settings.lastBackup))) || t('never')) : esc(t('never'))}</b></p>
     <div class="actions"><button class="btn btn-primary" data-act="backup">${ic('download')}${esc(t('downloadBackup'))}</button><button class="btn" data-act="restore">${ic('upload')}${esc(t('restoreBackup'))}</button></div></div>
   <div class="card">${hic('history', t('savedCopies'))}<p class="note">${esc(t('savedCopiesNote'))}</p>
     <button class="btn" data-act="copies">${ic('calendar-dots')}${esc(t('showCopies'))}</button></div>${demoCard()}`;
@@ -1619,7 +1727,7 @@ function setFarmer(id, focus = true) {
   const f = farmerById(id);
   $('#eFarmer').value = f ? f.id : '';
   const n = $('#eFarmerName'); n.textContent = f ? f.name : t('selectFarmer'); n.classList.toggle('ph', !f);
-  const last = f && db.milk.filter(m => m.farmer === f.id && m.id !== ui.editMilk).sort(byDate).pop();
+  const last = f && milkOf(f.id).filter(m => m.id !== ui.editMilk).sort(byDate).pop();
   const el = $('#eLast'); el.hidden = !last;
   if (last) el.textContent = `${t('last')}: ${qtyf(last.qty)} L${last.fat ? ' · ' + t('fat') + ' ' + last.fat : ''}${last.snf ? ' · ' + t('snf') + ' ' + last.snf : ''} · ${money(last.rate)}`;
   updateEntry();
@@ -1645,8 +1753,8 @@ function updateEntry(autoRate = true) {
     $('#eRate').value = r ? r.toFixed(2) : '';
     v.rate = r;
   }
-  $('#eAmt').textContent = money(v.qty * v.rate);
-  $('#eWarn').hidden = !(f && db.milk.some(m => m.farmer === f.id && m.date === ui.date && m.session === ui.session && m.id !== ui.editMilk));
+  $('#eAmt').textContent = money(amt2(v.qty, v.rate));
+  $('#eWarn').hidden = !(f && milkOf(f.id).some(m => m.date === ui.date && m.session === ui.session && m.id !== ui.editMilk));
   const fq = num(v.fat), sq = num(v.snf);
   const ce = $('#eClr'); if (ce) { ce.hidden = !(clrMode() && v.snf); ce.textContent = `${t('snf')} ${v.snf}`; }
   $('#eWarn2').hidden = !((fq && (fq < 2 || fq > 12)) || (sq && (sq < 6 || sq > 11)));
@@ -1755,7 +1863,7 @@ function nextCode() { return String(db.farmers.reduce((mx, f) => Math.max(mx, Ma
 function openForm(kind, rec = {}) {
   const F = FORMS[kind];
   ui.form = { kind, id: rec.id || null };
-  const d = { date: today(), ...(kind === 'product' || kind === 'stock' ? { item: t('cattleFeed') } : {}), ...((kind === 'sale' || kind === 'ptx') && !rec.id ? { buyer: [...db.sales, ...db.ptx].sort((a, b) => a.date.localeCompare(b.date)).pop()?.buyer || '' } : {}), ...(kind === 'oadv' && !rec.id ? { type: 'otake', person: [...db.oadv].sort((a, b) => a.date.localeCompare(b.date)).pop()?.person || '' } : {}), ...(kind === 'farmer' && !rec.id ? { code: nextCode(), type: 'cow', status: 'active', joined: today() } : {}), ...rec };
+  const d = { date: today(), ...(kind === 'product' || kind === 'stock' ? { item: t('cattleFeed') } : {}), ...((kind === 'sale' || kind === 'ptx') && !rec.id ? { buyer: [...db.sales, ...db.ptx].sort((a, b) => a.date.localeCompare(b.date)).pop()?.buyer || '' } : {}), ...(kind === 'oadv' && !rec.id ? { type: 'otake', person: [...db.oadv].sort(byDate).pop()?.person || '' } : {}), ...(kind === 'farmer' && !rec.id ? { code: nextCode(), type: 'cow', status: 'active', joined: today() } : {}), ...rec };
   const field = ([k, ty, lab, opts, pre]) => {
     const v = d[k] ?? '';
     if (ty === 'photo') return `<div class="lab"><span>${esc(t(lab))}</span><div class="photo-row"><span id="phPrev">${avatar({ name: d.name, photo: v, type: d.type })}</span>
@@ -1807,7 +1915,9 @@ function submitForm(form) {
   const store = db[F.store];
   const lk = kind === 'product' ? 'txn' : kind;
   if (id) {
-    const cur = store.find(x => x.id === id), was = recLine(lk, cur), before = slim(cur);
+    const cur = store.find(x => x.id === id);
+    if (!cur) { closeDlg(); return notify(t('recGone'), 'error'); }   // deleted on another phone while this form was open
+    const was = recLine(lk, cur), before = slim(cur);
     Object.assign(cur, v);
     const d = diffText(kind, before, slim(cur));
     if (d) logChange('edit', lk, lk === 'farmer' ? `${cur.code} · ${cur.name} · ${d}` : `${was}  →  ${recLine(lk, cur)}`, { coll: F.store, ref: id, before, after: slim(cur) });
@@ -1820,7 +1930,7 @@ function submitForm(form) {
 
 /* ---------- actions ---------- */
 const ACT = {
-  tab: d => { ui.tab = d.v; ui.sub = ''; ui.farmer = ''; ui.editMilk = null; render(); window.scrollTo(0, 0); },
+  tab: d => { if (d.v === 'entry' && ui.tab !== 'entry') freshDay(); ui.tab = d.v; ui.sub = ''; ui.farmer = ''; ui.editMilk = null; ui.rateTouched = false; render(); window.scrollTo(0, 0); },
   sub: d => { ui.sub = d.v; render(); window.scrollTo(0, 0); },
   goSub: d => { ui.tab = 'more'; ui.sub = d.v; render(); window.scrollTo(0, 0); },
   page: d => { const p = PAGES.find(x => x[0] === d.v); if (!p) return; ui.tab = 'more'; ui.farmer = ''; ui.editMilk = null; if (p[4]) { ui.sub = 'accounts'; ui.acct = p[4]; } else ui.sub = d.v; render(); window.scrollTo(0, 0); },
@@ -1831,7 +1941,7 @@ const ACT = {
     whatsapp(f.phone, t('remindMsg').replace('{name}', f.name).replace('{shift}', sessName(new Date().getHours() < 13 ? 'M' : 'E')).replace('{dairy}', db.settings.dairyName || t('app'))); },
   homePend: () => $('#pendCard')?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
   billPreset: d => { [ui.billFrom, ui.billTo] = billPresets()[d.v]; render(); },
-  day: d => { const n = addDays(ui.date, +d.v); if (n > today()) return; ui.date = n; ui.editMilk = null; render(); },
+  day: d => { const n = addDays(ui.date, +d.v); if (n > today()) return; ui.date = n; ui.autoDay = n === today(); ui.editMilk = null; ui.rateTouched = false; render(); },
   toggleTheme: () => { themeFade(); db.settings.theme = applyTheme() ? 'light' : 'dark'; save(); },
   addBonus: async () => {
     const rows = bonusRows().filter(x => x.amt > 0);
@@ -1885,7 +1995,7 @@ const ACT = {
     if (!await ask({ title: t('signOut'), text: t('signOutConfirm'), ok: t('signOut') })) return;
     Sync.signOut(); Store.set(ROLE_KEY, 'none'); Store.remove(SKIP_KEY); ui.start = 'choose'; render();
   },
-  homeShift: () => { ui.tab = 'entry'; ui.date = today(); ui.session = new Date().getHours() < 13 ? 'M' : 'E'; render(); ACT.shiftPrint(); },
+  homeShift: () => { ui.tab = 'entry'; ui.autoDay = true; freshDay(); render(); ACT.shiftPrint(); },
   roleDairy: () => { Store.set(ROLE_KEY, 'dairy'); ui.start = Sync.signedIn() || Store.get(SKIP_KEY) ? '' : 'signin'; render(); },
   roleFarmer: () => { Store.set(ROLE_KEY, 'farmer'); location.href = 'farmer.html'; },
   roleBack: () => { Store.set(ROLE_KEY, 'none'); ui.start = 'choose'; render(); },
@@ -1898,11 +2008,15 @@ const ACT = {
   },
   pick: d => {
     closeDlg();
-    if (ui.tab !== 'entry') { ui.tab = 'entry'; ui.date = today(); ui.session = new Date().getHours() < 13 ? 'M' : 'E'; ui.editMilk = null; render(); window.scrollTo(0, 0); }
+    if (ui.tab !== 'entry') { ui.tab = 'entry'; ui.autoDay = true; ui.editMilk = null; freshDay(); render(); window.scrollTo(0, 0); }
     $('#eCode').value = farmerById(d.id)?.code ?? ''; setFarmer(d.id);
   },
-  openMilk: d => { const m = db.milk.find(x => x.id === d.id); if (!m) return; ui.tab = 'entry'; ui.date = m.date; ui.session = m.session; ACT.editMilk(d); },
-  session: d => { ui.session = d.v; ui.editMilk = null; render(); },
+  openMilk: d => {
+    const m = db.milk.find(x => x.id === d.id); if (!m) return;
+    if (isStaff() && m.date !== today()) return notify(t('ownerOnly'), 'error');
+    ui.tab = 'entry'; ui.date = m.date; ui.session = m.session; ui.autoDay = false; ACT.editMilk(d);
+  },
+  session: d => { ui.session = d.v; ui.autoDay = false; ui.editMilk = null; ui.rateTouched = false; render(); },
   acct: d => { ui.acct = d.v; render(); },
   closeDlg,
   addFarmer: () => openForm('farmer'),
@@ -1913,7 +2027,7 @@ const ACT = {
   logoClear: () => { delete db.settings.logo; save(); },
   photoClear: () => { const h = $('#recForm input[name=photo]'); if (h) { h.value = ''; $('#phPrev').innerHTML = avatar({ name: $('#recForm').elements.name.value }); } },
   portalOn: d => { farmerById(d.id).portal = { token: randHex(16), pin: randPin() }; save(); Sync.run(false); },
-  portalPin: d => { farmerById(d.id).portal.pin = randPin(); save(); Sync.run(false); },
+  portalPin: d => { farmerById(d.id).portal = { token: randHex(16), pin: randPin() }; save(); Sync.run(false); },   // a new link too, so an old forwarded link stops working
   portalOff: async d => {
     if (!await ask({ title: t('turnOff'), text: t('turnOffText'), ok: t('turnOff'), danger: true })) return;
     delete farmerById(d.id).portal; save(); Sync.run(false);
@@ -1929,7 +2043,7 @@ const ACT = {
   editRec: d => openForm(d.kind, db[FORMS[d.kind].store].find(x => x.id === d.id)),
   delRec: async () => {
     const { kind, id } = ui.form;
-    if (kind === 'farmer' && (db.milk.some(m => m.farmer === id) || db.txns.some(x => x.farmer === id))) return notify(t('hasRecords'), 'error');
+    if (kind === 'farmer' && (milkOf(id).length || txnsOf(id).length)) return notify(t('hasRecords'), 'error');
     if (!await confirmDelete()) return;
     const s = FORMS[kind].store, gone = db[s].find(x => x.id === id), lk = kind === 'product' ? 'txn' : kind;
     if (gone) logChange('delete', lk, recLine(lk, gone), { coll: s, ref: id, before: slim(gone) });
@@ -1951,18 +2065,19 @@ const ACT = {
     const v = entryVals();
     if (!v.farmer) { notify(t('farmerReq'), 'error'); return $('#eCode').focus(); }
     if (!(v.qty > 0) || !(v.rate > 0)) { notify(t('qtyRateReq'), 'error'); return $(v.qty > 0 ? '#eRate' : '#eQty').focus(); }
-    const rec = { date: ui.date, session: ui.session, farmer: v.farmer, qty: r2(v.qty), fat: v.fat, snf: v.snf, ...(v.clr ? { clr: v.clr } : {}), rate: r2(v.rate), amount: r2(v.qty * v.rate) };
-    let m;
-    if (ui.editMilk) {
-      m = db.milk.find(x => x.id === ui.editMilk); const was = milkLine(m), before = slim(m); Object.assign(m, rec);
-      if (was !== milkLine(m)) logChange('edit', 'milk', `${was}  →  ${qtyf(m.qty)} L · ${t('fat')} ${m.fat || '–'} · ${money(m.amount)}`, { coll: 'milk', ref: m.id, before, after: slim(m) });
+    const rec = { date: ui.date, session: ui.session, farmer: v.farmer, qty: r2(v.qty), fat: v.fat, snf: v.snf, ...(v.clr ? { clr: v.clr } : {}), rate: r2(v.rate), amount: amt2(v.qty, v.rate) };
+    let m = ui.editMilk ? db.milk.find(x => x.id === ui.editMilk) : null;   // gone if another phone deleted it meanwhile: then it is saved as new
+    if (m) {
+      const was = milkLine(m), before = slim(m); Object.assign(m, rec);
+      // every correction is kept in history, also one that only changes SNF or the rate
+      if (JSON.stringify(before) !== JSON.stringify(slim(m))) logChange('edit', 'milk', `${was}  →  ${qtyf(m.qty)} L · ${t('fat')} ${m.fat || '–'} · ${t('snf')} ${m.snf || '–'} · ${money(m.rate)}/L · ${money(m.amount)}`, { coll: 'milk', ref: m.id, before, after: slim(m) });
     } else {
       m = { id: uid(), ...rec }; db.milk.push(m);
       if (m.date < addDays(today(), -1)) logChange('add', 'milk', `${t('addedLate')} · ${milkLine(m)}`, { coll: 'milk', ref: m.id, after: slim(m) });   // entry for an older day
     }
     const typing = KP_ORDER.includes(document.activeElement?.id);   // saved with the keyboard's Done key
     ui.editMilk = null; ui.rateTouched = false; ui.lastSlip = m.id; ui.kp = 'eCode';
-    save();
+    if (save() === false) return;   // view-only register: nothing was saved, so no "saved" message and no slip
     if (typing && ui.tab === 'entry') $('#eCode')?.focus();             // keep the keyboard up for the next farmer
     notify(`${farmerById(m.farmer)?.name} · ${qtyf(m.qty)} L · ${money(m.amount)}`, 'ok', t(db.settings.slipVia === 'sms' ? 'smsSlip' : 'sendSlip'), 'waSlip');
     if (btNative() && btGet('btAuto') === '1' && btPrinter()) ACT.btPrint({ quiet: true });
@@ -1970,7 +2085,7 @@ const ACT = {
   editMilk: d => {
     const m = db.milk.find(x => x.id === d.id); if (!m) return;
     if (isStaff() && m.date !== today()) return notify(t('ownerOnly'), 'error');
-    ui.editMilk = m.id; ui.rateTouched = true; render();
+    ui.editMilk = m.id; ui.rateTouched = r2(calcRate(farmerById(m.farmer)?.type || 'cow', m.fat, m.snf, m.date)) !== r2(m.rate); render();
     const f = farmerById(m.farmer);
     $('#eCode').value = f?.code ?? ''; setFarmer(m.farmer, false); $('#eQty').value = m.qty; $('#eFat').value = m.fat; $('#eSnf').value = !clrMode() ? m.snf : m.clr || (num(m.snf) ? ((num(m.snf) - 0.25 * num(m.fat) - 0.44) * 4).toFixed(1) : ''); $('#eRate').value = m.rate;
     updateEntry(false); window.scrollTo(0, 0); $('#eQty').focus();
@@ -1999,14 +2114,15 @@ const ACT = {
   printAll: () => printHtml(billsFor(ui.billFrom, ui.billTo).map(b => billHtml(b, ui.billFrom, ui.billTo)).join('')),
   waBill: d => shareBill(farmerById(d.id), ui.billFrom, ui.billTo),
   waStatement: d => { const [from, to] = cyclePeriod(); return shareBill(farmerById(d.id), from, to); },
-  payBill: d => { const b = billFor(farmerById(d.id), ui.billFrom, ui.billTo); openForm('txn', { farmer: d.id, type: 'payment', date: payDate(), note: payNote(), amount: b.net > 0 ? b.net : '' }); },
+  payBill: d => { const b = billFor(farmerById(d.id), ui.billFrom, ui.billTo); openForm('txn', { farmer: d.id, type: 'payment', date: payDate(), note: payNote(), amount: Math.min(b.net, balance(d.id)) > 0 ? Math.min(b.net, balance(d.id)) : '' }); },
   csv: d => {
     const name = id => farmerById(id)?.name ?? '', code = id => farmerById(id)?.code ?? '';
     if (d.v === 'milk') csv([['Date', 'Session', 'Code', 'Farmer', 'Litres', 'Fat', 'SNF', 'Rate', 'Amount'], ...[...db.milk].sort(byDate).map(m => [m.date, m.session === 'M' ? 'Morning' : 'Evening', code(m.farmer), name(m.farmer), m.qty, m.fat, m.snf, m.rate, m.amount])], 'milk-entries.csv');
-    if (d.v === 'bal') csv([['Code', 'Name', 'Phone', 'Village', 'Milk type', 'Total litres', 'Milk amount', 'Advance given', 'Advance cut', 'Advance due', 'Feed given', 'Feed cut', 'Feed due', 'Other deductions', 'Paid', 'Balance payable'], ...[...db.farmers].sort(codeSort).map(f => { const ms = db.milk.filter(m => m.farmer === f.id), ts = db.txns.filter(x => x.farmer === f.id); return [f.code, f.name, f.phone, f.village, f.type, sum(ms, 'qty'), sum(ms, 'amount'), ...['advance', 'advcut'].map(k => sum(ts.filter(x => x.type === k), 'amount')), advLeft(f.id), ...['feed', 'feedcut'].map(k => sum(ts.filter(x => x.type === k), 'amount')), feedLeft(f.id), sum(ts.filter(x => x.type === 'deduction'), 'amount'), sum(ts.filter(x => x.type === 'payment'), 'amount'), balance(f.id)]; })], 'farmer-balances.csv');
+    if (d.v === 'bal') csv([['Code', 'Name', 'Phone', 'Village', 'Milk type', 'Total litres', 'Milk amount', 'Advance given', 'Advance cut', 'Advance due', 'Feed given', 'Feed cut', 'Feed due', 'Other deductions', 'Bonus', 'Paid', 'Balance payable'], ...[...db.farmers].sort(codeSort).map(f => { const ms = milkOf(f.id), ts = txnsOf(f.id); return [f.code, f.name, f.phone, f.village, f.type, sum(ms, 'qty'), sum(ms, 'amount'), ...['advance', 'advcut'].map(k => sum(ts.filter(x => x.type === k), 'amount')), advLeft(f.id), ...['feed', 'feedcut'].map(k => sum(ts.filter(x => x.type === k), 'amount')), feedLeft(f.id), sum(ts.filter(x => x.type === 'deduction'), 'amount'), sum(ts.filter(x => x.type === 'bonus'), 'amount'), sum(ts.filter(x => x.type === 'payment'), 'amount'), balance(f.id)]; })], 'farmer-balances.csv');
     if (d.v === 'exp') csv([['Date', 'Category', 'Note', 'Amount'], ...db.expenses.map(e => [e.date, e.category, e.note, e.amount])], 'expenses.csv');
     if (d.v === 'sales') csv([['Date', 'Buyer', 'Litres', 'Rate', 'Amount', 'Note'], ...db.sales.map(s => [s.date, s.buyer, s.qty, s.rate, s.amount, s.note])], 'milk-sales.csv');
   },
+  reloadApp: () => { ui.tab = 'home'; ui.sub = ''; ui.farmer = ''; location.reload(); },
   backup: () => {
     db.settings.lastBackup = new Date().toISOString();
     persist();
@@ -2042,28 +2158,44 @@ const ACT = {
     const e = db.log.find(x => x.id === d.id); if (!e || !canUndo(e)) return;
     if (e.act === 'settings') {
       if (!await ask({ title: t('undoChange'), text: e.text, ok: t('undoChange') })) return;
-      for (const [k, v] of Object.entries(e.before)) { if (v == null) delete db.settings[k]; else db.settings[k] = v; }
+      for (const [k, v] of Object.entries(e.before)) {
+        const copy = v == null ? v : JSON.parse(JSON.stringify(v));
+        if (k === 'rates' && copy) { for (const ty of ['cow', 'buffalo']) if (copy[ty]) db.settings.rates[ty] = copy[ty]; }
+        else if (copy == null) delete db.settings[k]; else db.settings[k] = copy;
+      }
       db = normalize(db); save(); return notify(t('saved'));
     }
-    const coll = e.coll, list = db[coll];
+    const coll = e.coll; if (!Array.isArray(db[coll])) return;
+    // The lists are read again after each question: a sync can replace them while the question is open.
     if (e.act === 'delete') {
-      if (list.some(x => x.id === e.before.id)) return notify(t('alreadyThere'), 'error');
+      if (db[coll].some(x => x.id === e.before.id)) return notify(t('alreadyThere'), 'error');
       if (!await ask({ title: t('putBack'), text: e.text, ok: t('putBack') })) return;
+      if (db[coll].some(x => x.id === e.before.id)) return notify(t('alreadyThere'), 'error');
       const rec = { ...e.before }; if (rec.photo === '[photo]') delete rec.photo;
-      list.push(rec); logChange('restore', e.kind, lineOf(e.kind, rec), { coll, ref: rec.id, after: slim(rec) });
+      db[coll].push(rec); logChange('restore', e.kind, lineOf(e.kind, rec), { coll, ref: rec.id, after: slim(rec) });
     } else if (e.act === 'edit') {
-      const cur = list.find(x => x.id === e.before.id); if (!cur) return notify(t('recGone'), 'error');
+      const find = () => db[coll].find(x => x.id === e.before.id);
+      let cur = find(); if (!cur) return notify(t('recGone'), 'error');
       if (!await ask({ title: t('undoChange'), text: `${lineOf(e.kind, cur)}  →  ${lineOf(e.kind, e.before)}`, ok: t('undoChange') })) return;
-      const before = slim(cur), photo = cur.photo;
-      for (const k of Object.keys(cur)) if (k !== 'id' && !(k in e.before)) delete cur[k];
-      Object.assign(cur, e.before); if (cur.photo === '[photo]') { if (photo) cur.photo = photo; else delete cur.photo; }
+      cur = find(); if (!cur) return notify(t('recGone'), 'error');
+      const before = slim(cur), photo = cur.photo, aft = e.after || {};
+      // Only what that edit changed goes back; a later correction to another field stays.
+      for (const k of new Set([...Object.keys(e.before), ...Object.keys(aft)])) {
+        if (k === 'id' || JSON.stringify(e.before[k]) === JSON.stringify(aft[k])) continue;
+        if (k in e.before) cur[k] = e.before[k]; else delete cur[k];
+      }
+      if (cur.photo === '[photo]') { if (photo) cur.photo = photo; else delete cur.photo; }
       logChange('restore', e.kind, `${lineOf(e.kind, before)}  →  ${lineOf(e.kind, cur)}`, { coll, ref: cur.id, before, after: slim(cur) });
     } else {
-      const ids = new Set(e.refs || [e.ref]), gone = list.filter(x => ids.has(x.id));
+      const ids = new Set(e.refs || [e.ref]), pickGone = () => db[coll].filter(x => ids.has(x.id));
+      let gone = pickGone();
       if (!gone.length) return notify(t('recGone'), 'error');
+      if (coll === 'farmers' && gone.some(f => milkOf(f.id).length || txnsOf(f.id).length)) return notify(t('hasRecords'), 'error');
       if (!await ask({ title: t('removeIt'), text: `${gone.length} · ${e.text}`, ok: t('removeIt'), danger: true })) return;
-      db[coll] = list.filter(x => !ids.has(x.id));
-      logChange('delete', e.kind, `${t('removeIt')}: ${e.text}`, gone.length === 1 ? { coll, ref: gone[0].id, before: slim(gone[0]) } : {});
+      gone = pickGone(); if (!gone.length) return notify(t('recGone'), 'error');
+      db[coll] = db[coll].filter(x => !ids.has(x.id));
+      // One history line per record removed, so that each can be put back.
+      for (const g of gone) logChange('delete', e.kind, `${t('removeIt')}: ${lineOf(e.kind, g)}`, { coll, ref: g.id, before: slim(g) });
     }
     save(); notify(t('saved'));
   },
@@ -2072,7 +2204,7 @@ const ACT = {
     const row = (src, key, when, n, why) => `<li><span class="stat-ic">${ic(src === 'cloud' ? 'cloud' : 'database-backup')}</span><div class="grow"><b>${esc(when)}</b>
       <small class="num">${n ? `${n.f} ${esc(t('farmers'))} · ${n.m} ${esc(t('milkEntries'))}` : ''}${why ? ' · ' + esc(t(why)) : ''}</small></div>
       <button class="btn btn-sm" data-act="copyRestore" data-src="${src}" data-k="${esc(key)}">${ic('refresh-cw')}${esc(t('restoreCopy'))}</button></li>`;
-    const local = copyList().sort((p, q) => q.t - p.t).map(c => row('local', c.k, tf.format(new Date(c.t)), c.n, c.why === 'day' ? 'copyDay' : c.why === 'restore' ? 'copyRestoreWhy' : 'copyDeleteWhy')).join('');
+    const local = copyList().sort((p, q) => q.t - p.t).map(c => row('local', c.k, tf.format(new Date(c.t)), c.n, c.why === 'day' ? 'copyDay' : c.why === 'restore' ? 'copyRestoreWhy' : c.why === 'sync' ? 'copySyncWhy' : 'copyDeleteWhy')).join('');
     const draw = cloud => openDlg(sheetHead(esc(t('savedCopies'))) + `<p class="note">${esc(t('restoreMerge'))}</p>
       <div class="sec-h"><h3>${esc(t('copiesCloud'))}</h3></div><div class="card flush"><ul class="list">${cloud}</ul></div>
       <div class="sec-h"><h3>${esc(t('copiesHere'))}</h3></div><div class="card flush">${local ? `<ul class="list">${local}</ul>` : empty('database-backup', t('noCopies'))}</div>`);
@@ -2095,7 +2227,7 @@ const ACT = {
   },
   saveSettings: () => {
     const s = db.settings;
-    s.dairyName = $('#sName').value.trim(); s.receiptLine = $('#sLine').value.trim(); s.lang = $('#sLang').value; s.billDays = +$('#sCycle').value; s.theme = $('#sTheme').value; s.slipVia = $('#sVia').value; s.quality = $('#sQual').value;
+    s.dairyName = $('#sName').value.trim(); { const line = $('#sLine').value.trim(); if (line || s.receiptLine != null) s.receiptLine = line; } s.lang = $('#sLang').value; s.billDays = +$('#sCycle').value; s.theme = $('#sTheme').value; s.slipVia = $('#sVia').value; s.quality = $('#sQual').value;
     ui.billFrom = ''; save(); notify(t('settingsSaved'));
   },
   saveRates: () => {
@@ -2155,7 +2287,7 @@ const ACT = {
   },
   rateScheduleGo: () => {
     const from = $('#rsDate').value; if (!from || from <= today()) return notify(t('futureDate'), 'error');
-    const rc = db.settings.rates[ui.rateType], { upcoming, ...cfg } = rc;
+    const rc = db.settings.rates[ui.rateType], { upcoming, prev, ...cfg } = rc;
     rc.upcoming = { from, cfg: JSON.parse(JSON.stringify(cfg)) }; ui.rateEdit = 'next'; closeDlg(); save();
   },
   rateUnschedule: () => { delete db.settings.rates[ui.rateType].upcoming; ui.rateEdit = 'now'; save(); },
@@ -2176,7 +2308,7 @@ const ACT = {
     closeDlg(); save(); notify(t('saved'));
   },
   btPrint: async d => {
-    const m = db.milk.find(x => x.id === ui.lastSlip) || db.milk.filter(x => x.date === ui.date && x.session === ui.session).pop();
+    const m = db.milk.find(x => x.id === ui.lastSlip) || milkOn(ui.date).filter(x => x.session === ui.session).pop();
     if (!m) return notify(t('noEntries'), 'error');
     if (!btNative() && !navigator.bluetooth) return notify(t('btNo'), 'error');
     try { if (await btSend(btNative() ? slipText(m) : slipText(m).replace(/\*/g, ''), () => loadLogo().then(l => slipCanvas(m, l))) && !(d && d.quiet)) notify(t('printed')); }
@@ -2196,7 +2328,8 @@ const ACT = {
     try { await btCall('btWrite', d.addr, btB64(job)); notify(t('printed')); } catch (e) { console.error(e); notify(btMsg(e), 'error'); }
   },
   payAll: async () => {
-    const due = billsFor(ui.billFrom, ui.billTo).filter(b => b.net > 0);
+    // Never more than the farmer is owed overall: a later payment may already have covered an older bill.
+    const due = billsFor(ui.billFrom, ui.billTo).map(b => ({ ...b, net: Math.min(b.net, balance(b.f.id)) })).filter(b => b.net > 0);
     if (!due.length) return notify(t('nothingDue'), 'error');
     if (!await ask({ title: t('payAll'), text: `${due.length} ${t('farmers')} · ${money(sum(due, 'net'))}. ${t('payAllText')}`, ok: t('payAll') })) return;
     const ids = [];
@@ -2233,7 +2366,7 @@ const ACT = {
     const mf = new Intl.DateTimeFormat(locale(), { month: 'short', year: 'numeric' }), n = v => r2(v).toFixed(2), tot = { l: 0, a: 0, c: 0, f: 0, d: 0, p: 0, b: 0 };
     const rows = Array.from({ length: 12 }, (_, i) => {
       const a = ymd(new Date(y0, 3 + i, 1)), z = ymd(new Date(y0, 4 + i, 0));
-      const ms = db.milk.filter(x => x.farmer === f.id && x.date >= a && x.date <= z), ts = db.txns.filter(x => x.farmer === f.id && x.date >= a && x.date <= z);
+      const ms = milkOf(f.id).filter(x => x.date >= a && x.date <= z), ts = txnsOf(f.id).filter(x => x.date >= a && x.date <= z);
       const w = k => { const r = ms.filter(m => num(m[k]) > 0), q = sum(r, 'qty'); return q ? (r.reduce((s, m) => s + num(m[k]) * num(m.qty), 0) / q).toFixed(1) : ''; };
       const r = { l: sum(ms, 'qty'), a: sum(ms, 'amount'), c: sum(ts.filter(x => x.type === 'advcut'), 'amount'), f: sum(ts.filter(x => x.type === 'feedcut'), 'amount'), d: sum(ts.filter(x => x.type === 'deduction'), 'amount'), p: sum(ts.filter(x => x.type === 'payment'), 'amount'), b: sum(ts.filter(x => x.type === 'bonus'), 'amount') };
       for (const k in tot) tot[k] += r[k];
@@ -2261,7 +2394,11 @@ const ACT = {
   deleteAll: async () => {
     if (!await ask({ title: t('deleteAll'), text: t('deleteAllPrompt'), ok: t('delete'), danger: true, require: 'DELETE' })) return;
     await keepCopy('deleteAll');   // can still be brought back from Backup > Saved copies
-    const { lang, theme } = db.settings; Sync.signOut(); Sync.reset(); db = blankDb();   // forget the sync record too, or signing back in would empty the cloud copy Object.assign(db.settings, { lang, theme }); ui.tab = 'home'; ui.sub = ''; save();
+    // Forget the sync record too, or signing back in would empty the cloud copy.
+    const { lang, theme } = db.settings; Sync.signOut(); Sync.reset();
+    db = blankDb(); migrateAdvances(); Object.assign(db.settings, { lang, theme }); markSettings();
+    lastSaved = '';   // the owner asked for this: it goes through on a view-only register too
+    ui.tab = 'home'; ui.sub = ''; ui.farmer = ''; ui.editMilk = null; NAV.length = 0; save();
   }
 };
 
@@ -2283,8 +2420,10 @@ document.addEventListener('click', e => {
   if (isStaff() && (!STAFF_OK.has(el.dataset.act) || (el.dataset.act === 'tab' && !STAFF_TABS.includes(el.dataset.v)))) return notify(t('ownerOnly'), 'error');
   if (ui.start && !['roleDairy', 'roleFarmer', 'roleBack', 'noAccount', 'startLang', 'authGoogle', 'signIn', 'signUp', 'forgot'].includes(el.dataset.act)) return;
   const fn = ACT[el.dataset.act];
-  if (fn) Promise.resolve(fn(el.dataset, el)).catch(err => { console.error(err); notify(t('errorGeneric'), 'error'); });
+  if (fn) { try { Promise.resolve(fn(el.dataset, el)).catch(oops); } catch (err) { oops(err); } }
 });
+/** A tap that failed must never leave the user guessing: say so, and keep the app usable. */
+function oops(err) { console.error(err); try { notify(t('errorGeneric'), 'error'); } catch (e) { /* nothing more to do */ } }
 document.addEventListener('submit', e => { e.preventDefault(); if (e.target.id === 'recForm') submitForm(e.target); else if (e.target.id === 'lockForm') tryUnlock(); else if (e.target.id === 'authForm') ACT.signIn(); else if (e.target.id === 'phoneForm') ACT.otpSend(); else if (e.target.id === 'otpForm') ACT.otpVerify(); });
 document.addEventListener('input', e => {
   const id = e.target.id;
@@ -2301,8 +2440,9 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => {
   const id = e.target.id, v = e.target.value;
+  if (isStaff() && (e.target.matches('.cut') || id === 'rMode' || id === 'restoreFile')) return notify(t('ownerOnly'), 'error');
   if (id === 'rMode') { rcCur().mode = v; save(); }
-  else if (id === 'eDate') { ui.date = v || today(); ui.editMilk = null; render(); }
+  else if (id === 'eDate') { ui.date = v && v <= today() ? v : today(); ui.autoDay = false; ui.editMilk = null; render(); }
   else if (id === 'bFrom' || id === 'bTo') { if (v) { ui[id === 'bFrom' ? 'billFrom' : 'billTo'] = v; render(); } }
   else if (id === 'nFrom' || id === 'nTo') { if (v) { ui[id === 'nFrom' ? 'bonFrom' : 'bonTo'] = v; render(); } }
   else if (id === 'rFrom' || id === 'rTo') { if (v) { ui[id === 'rFrom' ? 'repFrom' : 'repTo'] = v; render(); } }
@@ -2364,9 +2504,17 @@ $('#dlg').addEventListener('close', () => { ui.form = null; });
 $('#dlg').addEventListener('click', e => { if (e.target === e.currentTarget) closeDlg(); }); // tap outside the sheet
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme());
 // Lock again when the app has been in the background for three minutes.
-document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenAt = Date.now(); else if (lockCfg().owner && $('#lock').hidden && Date.now() - hiddenAt > 180000) showLock(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  const away = Date.now() - hiddenAt;
+  if (lockCfg().owner && $('#lock').hidden && away > 180000) showLock();
+  // Back after a long break (or on a new day) with nothing half-typed: the entry screen returns to today and this shift.
+  const typing = ['eCode', 'eQty'].some(id => $('#' + id)?.value);
+  if (!ui.editMilk && !typing && (away > 1800000 || (ui.autoDay && ui.date !== today()))) { ui.autoDay = true; if (freshDay() && ui.tab === 'entry' && !$('#dlg').open) render(); }
+});
 window.addEventListener('afterprint', () => { $('#print').innerHTML = ''; });
 window.addEventListener('error', e => console.error(e.error || e.message));
+window.addEventListener('unhandledrejection', e => { console.error(e.reason); e.preventDefault(); });
 
 async function restoreFrom(input) {
   const file = input.files[0]; input.value = '';
@@ -2386,6 +2534,7 @@ let limKey = '';
 const LIM = 25;
 const moreBtn = n => n > ui.lim ? `<button class="btn showmore" data-act="showMore">${ic('chevron-down')}${esc(t('showMore'))} <span class="num">(${n - ui.lim})</span></button>` : '';
 function render() {
+  if (window.milkStale) return;   // this window has handed over to another one
   const lk = [ui.tab, ui.sub, ui.farmer, ui.fTab, ui.acct, ui.fp, ui.bFilter, ui.hf, ui.hStaff].join('|');
   if (lk !== limKey || !ui.lim) { limKey = lk; ui.lim = LIM; }
   document.documentElement.lang = db.settings.lang;
@@ -2405,20 +2554,71 @@ function render() {
   $('#nav').innerHTML = `<div class="brand"><span class="logo pic">${brandMark()}</span><b>${esc(name)}</b></div>` +
     TABS.filter(([k]) => !isStaff() || STAFF_TABS.includes(k)).map(([k, icon]) => `<button data-act="tab" data-v="${k}" class="t-${k}${ui.tab === k && !(k === 'more' && pageId()) ? ' on' : ''}"${ui.tab === k ? ' aria-current="page"' : ''}>${ic(icon)}<span>${esc(t(k))}</span></button>`).join('') +
     (isStaff() ? '' : [...new Set(MENU.map(p => p[3]))].map(g => `<div class="side grp">${esc(t(g))}</div>` + MENU.filter(p => p[3] === g).map(p => pageBtn(p, 'side')).join('')).join(''));
-  $('#view').innerHTML = (ui.tab === 'more' && ui.sub === 'plan' ? '' : planBanner()) + VIEWS[ui.tab]();
+  if (isStaff() && !STAFF_TABS.includes(ui.tab)) { ui.tab = 'home'; ui.sub = ''; ui.farmer = ''; }
+  let body;
+  try { body = (VIEWS[ui.tab] || VIEWS.home)(); }
+  catch (err) {   // one bad record must not blank the whole app: show a way out and a way to save the data
+    console.error(err);
+    body = `<div class="narrow"><div class="card">${empty('circle-alert', t('errorGeneric'), `<div class="actions"><button class="btn btn-primary" data-act="reloadApp">${ic('refresh-cw')}${esc(t('refresh'))}</button><button class="btn" data-act="backup">${ic('download')}${esc(t('downloadBackup'))}</button></div>`)}</div></div>`;
+  }
+  const unsaved = Store.failing && Store.failing() ? `<div class="narrow"><div class="notice">${ic('triangle-alert')}<span>${esc(t('storageFull'))}</span><button class="btn" data-act="backup">${ic('download')}${esc(t('downloadBackup'))}</button></div></div>` : '';
+  $('#view').innerHTML = unsaved + (ui.tab === 'more' && ui.sub === 'plan' ? '' : planBanner()) + body;
   navTrack();
   if (ui.tab === 'home') { clearTimeout(planNag.t); planNag.t = setTimeout(planNag, 1500); }
   if (ui.tab === 'entry' && $('#eCode')) { updateEntry(); kpMark(); if (!$('#dlg').open && matchMedia('(pointer:fine)').matches) $('#eCode').focus(); }
   if (ui.tab === 'more' && ui.sub === 'rates') rateExamples();
 }
 
-Store.onFail = () => notify(t('storageFull'), 'error');
-Store.ready.then(() => {
+Store.onFail = () => { notify(t('storageFull'), 'error'); try { render(); } catch (e) { /* ignore */ } };
+/* ---------- a screen that stops everything (shown in all four languages: the register may not be readable yet) ---------- */
+function blockScreen(lines, label, fn) {
+  document.querySelectorAll('dialog[open]').forEach(d => { try { d.close(); } catch (e) { /* ignore */ } });
+  let o = document.getElementById('blockScreen'); if (o) o.remove();
+  o = document.createElement('div'); o.id = 'blockScreen'; o.setAttribute('role', 'alertdialog');
+  o.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:var(--bg,#fff);color:var(--ink,#111);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:28px 22px;text-align:center;line-height:1.6;overflow:auto';
+  for (const line of lines) { const q = document.createElement('p'); q.style.margin = '0'; q.textContent = line; o.appendChild(q); }
+  const b = document.createElement('button'); b.className = 'btn btn-primary btn-lg'; b.style.marginTop = '14px'; b.textContent = label; b.onclick = () => { b.disabled = true; fn(); }; o.appendChild(b);
+  document.body.appendChild(o);
+  try { lockInert(true); } catch (e) { /* ignore */ }
+  b.focus();
+}
+/* ---------- one open copy at a time ----------
+   Two windows of the app each hold the whole register in memory; the one that saves last would undo what the other
+   saved. So only one window works at a time: opening a second one asks which to use, and the other one stops. */
+const COPY_LOCK = 'milk-register';
+const ELSEWHERE = ['My Dairy is open in another window. Use it here instead?', 'My Dairy दूसरी विंडो में खुला है। यहाँ इस्तेमाल करें?', 'My Dairy दुसऱ्या विंडोमध्ये उघडे आहे. इथे वापरायचे?', 'My Dairy બીજી વિંડોમાં ખુલ્લું છે. અહીં વાપરવું છે?'];
+const USE_HERE = 'Use here · यहाँ खोलें · इथे उघडा · અહીં ખોલો';
+function takeOver() {   // stop the other window, give its last save a moment to land, then start fresh from what is on disk
+  window.milkStale = true;
+  navigator.locks.request(COPY_LOCK, { steal: true }, () => new Promise(r => setTimeout(r, 600))).then(() => location.reload(), () => location.reload());
+}
+function lostCopy() {   // another window took over: this one must not save or sync any more
+  if (window.milkStale) return;
+  window.milkStale = true;
+  blockScreen(ELSEWHERE, USE_HERE, takeOver);
+}
+function oneCopy() {
+  if (!navigator.locks || !navigator.locks.request) return Promise.resolve(true);
+  return new Promise(resolve => {
+    navigator.locks.request(COPY_LOCK, { ifAvailable: true }, lock => {
+      if (!lock) { resolve(false); return undefined; }
+      resolve(true);
+      return new Promise(() => {});   // kept for as long as this window is open
+    }).catch(lostCopy);
+    setTimeout(() => resolve(true), 3000);   // never leave the app waiting on this
+  });
+}
+Store.ready.then(async () => {
+  if (Store.broken) {   // saved data exists but could not be opened: never show an empty register in its place
+    blockScreen(['Could not open the saved data. Close the app completely and open it again.', 'सेव किया हुआ डेटा नहीं खुल सका। ऐप पूरी तरह बंद करके फिर खोलें।', 'सेव्ह केलेला डेटा उघडता आला नाही. ॲप पूर्ण बंद करून पुन्हा उघडा.', 'સેવ કરેલો ડેટા ખૂલી શક્યો નહીં. એપ પૂરેપૂરી બંધ કરીને ફરી ખોલો.'], 'Try again', () => location.reload());
+    window.milkStale = true; return;
+  }
+  if (!(await oneCopy())) { window.milkStale = true; blockScreen(ELSEWHERE, USE_HERE, takeOver); return; }
   loadDb();
   markSettings();
   pickStart();
   render();
-  if (recovered) notify(t('recovered'), 'error');
+  if (recovered) { Sync.reset(); notify(t('recovered'), 'error'); }   // merge with the cloud afresh: never treat what is missing here as deleted
   if (lockCfg().owner) showLock();
   Sync.start();
   Pub.start(() => { const p = Sync.plan(); return { role: 'dairy', uid: Sync.uid() || '', status: p.pending || p.local ? 'trial' : !p.active ? 'expired' : p.inTrial ? 'trial' : 'active' }; },

@@ -13,7 +13,86 @@
       ".read": "auth != null && auth.token.email_verified === true && root.child('admins/' + auth.token.email.replace('.', ',')).val() === true",
       "$uid": {
         ".read": "auth != null && auth.uid === $uid",
-        ".write": "auth != null && auth.uid === $uid"
+        ".write": "auth != null && auth.uid === $uid",
+        "name": {
+          ".validate": "newData.isString() && newData.val().length <= 200"
+        },
+        "email": {
+          ".validate": "newData.isString() && newData.val().length <= 200"
+        },
+        "ver": {
+          ".validate": "newData.isString() && newData.val().length <= 20"
+        },
+        "lang": {
+          ".validate": "newData.isString() && newData.val().length <= 8"
+        },
+        "plat": {
+          ".validate": "newData.isString() && newData.val().length <= 20"
+        },
+        "dev": {
+          ".validate": "newData.isString() && newData.val().length <= 120"
+        },
+        "lastEntry": {
+          ".validate": "newData.isString() && newData.val().length <= 10"
+        },
+        "farmers": {
+          ".validate": "newData.isNumber()"
+        },
+        "milk": {
+          ".validate": "newData.isNumber()"
+        },
+        "seen": {
+          ".validate": "newData.isNumber()"
+        },
+        "recent": {
+          "$i": {
+            ".validate": "$i.matches(/^[0-9]$/)",
+            "t": {
+              ".validate": "newData.isNumber()"
+            },
+            "act": {
+              ".validate": "newData.isString() && newData.val().length <= 40"
+            },
+            "kind": {
+              ".validate": "newData.isString() && newData.val().length <= 40"
+            },
+            "text": {
+              ".validate": "newData.isString() && newData.val().length <= 200"
+            },
+            "who": {
+              ".validate": "newData.isString() && newData.val().length <= 200"
+            },
+            "dev": {
+              ".validate": "newData.isString() && newData.val().length <= 200"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "devs": {
+          "$d": {
+            ".validate": "$d.length <= 80",
+            "name": {
+              ".validate": "newData.isString() && newData.val().length <= 120"
+            },
+            "plat": {
+              ".validate": "newData.isString() && newData.val().length <= 20"
+            },
+            "ver": {
+              ".validate": "newData.isString() && newData.val().length <= 20"
+            },
+            "seen": {
+              ".validate": "newData.isNumber()"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "$other": {
+          ".validate": false
+        }
       }
     },
     "subs": {
@@ -70,7 +149,7 @@
       ".write": "auth != null && auth.token.email_verified === true && root.child('admins/' + auth.token.email.replace('.', ',')).val() === true",
       "$ad": {
         "clicks": {
-          ".write": "newData.isNumber() && ((!data.exists() && newData.val() === 1) || (data.isNumber() && newData.val() === data.val() + 1))"
+          ".write": "root.child('pub/ads/list/' + $ad).exists() && newData.isNumber() && ((!data.exists() && newData.val() === 1) || (data.isNumber() && newData.val() === data.val() + 1))"
         }
       }
     },
@@ -78,7 +157,73 @@
       "$token": {
         "$key": {
           ".read": true,
-          ".write": "auth != null && (!data.exists() || data.child('owner').val() === auth.uid) && (!newData.exists() || newData.child('owner').val() === auth.uid)"
+          ".write": "auth != null && (!data.exists() || data.child('owner').val() === auth.uid) && (!newData.exists() || newData.child('owner').val() === auth.uid)",
+          ".validate": "$token.matches(/^[a-f0-9]{16,80}$/) && $key.matches(/^[a-f0-9]{40}$/) && newData.hasChildren(['v', 'owner', 'farmer'])",
+          "v": {
+            ".validate": "newData.val() === 1"
+          },
+          "dairy": {
+            ".validate": "newData.isString() && newData.val().length <= 200"
+          },
+          "lang": {
+            ".validate": "newData.isString() && newData.val().length <= 8"
+          },
+          "cycle": {
+            ".validate": "newData.isNumber()"
+          },
+          "balance": {
+            ".validate": "newData.isNumber()"
+          },
+          "advance": {
+            ".validate": "newData.isNumber()"
+          },
+          "feedDue": {
+            ".validate": "newData.isNumber()"
+          },
+          "owner": {
+            ".validate": "newData.isString() && newData.val().length <= 128"
+          },
+          "updated": {
+            ".validate": "newData.isNumber()"
+          },
+          "farmer": {
+            "code": {
+              ".validate": "newData.val() != null && (newData.isString() ? newData.val().length <= 40 : newData.isNumber())"
+            },
+            "name": {
+              ".validate": "newData.isString() && newData.val().length <= 200"
+            },
+            "village": {
+              ".validate": "newData.isString() && newData.val().length <= 200"
+            },
+            "type": {
+              ".validate": "newData.isString() && newData.val().length <= 12"
+            },
+            "photo": {
+              ".validate": "newData.isString() && newData.val().length <= 400000"
+            },
+            "$other": {
+              ".validate": false
+            }
+          },
+          "milk": {
+            "$i": {
+              ".validate": "newData.hasChildren(['d', 's'])"
+            }
+          },
+          "txns": {
+            "$i": {
+              ".validate": "newData.hasChildren(['d', 't'])"
+            }
+          },
+          "cycles": {
+            "$i": {
+              ".validate": "newData.hasChildren(['from', 'to'])"
+            }
+          },
+          "$other": {
+            ".validate": false
+          }
         }
       }
     },
@@ -86,25 +231,79 @@
       "$email": {
         ".read": "auth != null && auth.token.email_verified == true && auth.token.email.toLowerCase().replace('.', ',') === $email",
         "$entry": {
-          ".write": "auth != null && $entry.beginsWith(auth.uid + '_') && (!data.exists() || data.child('owner').val() === auth.uid) && (!newData.exists() || newData.child('owner').val() === auth.uid)"
+          ".write": "auth != null && $entry.beginsWith(auth.uid + '_') && (!data.exists() || data.child('owner').val() === auth.uid) && (!newData.exists() || newData.child('owner').val() === auth.uid)",
+          ".validate": "newData.hasChildren(['v', 'owner', 'farmer'])",
+          "v": {
+            ".validate": "newData.val() === 1"
+          },
+          "dairy": {
+            ".validate": "newData.isString() && newData.val().length <= 200"
+          },
+          "lang": {
+            ".validate": "newData.isString() && newData.val().length <= 8"
+          },
+          "cycle": {
+            ".validate": "newData.isNumber()"
+          },
+          "balance": {
+            ".validate": "newData.isNumber()"
+          },
+          "advance": {
+            ".validate": "newData.isNumber()"
+          },
+          "feedDue": {
+            ".validate": "newData.isNumber()"
+          },
+          "owner": {
+            ".validate": "newData.isString() && newData.val().length <= 128"
+          },
+          "updated": {
+            ".validate": "newData.isNumber()"
+          },
+          "farmer": {
+            "code": {
+              ".validate": "newData.val() != null && (newData.isString() ? newData.val().length <= 40 : newData.isNumber())"
+            },
+            "name": {
+              ".validate": "newData.isString() && newData.val().length <= 200"
+            },
+            "village": {
+              ".validate": "newData.isString() && newData.val().length <= 200"
+            },
+            "type": {
+              ".validate": "newData.isString() && newData.val().length <= 12"
+            },
+            "photo": {
+              ".validate": "newData.isString() && newData.val().length <= 400000"
+            },
+            "$other": {
+              ".validate": false
+            }
+          },
+          "milk": {
+            "$i": {
+              ".validate": "newData.hasChildren(['d', 's'])"
+            }
+          },
+          "txns": {
+            "$i": {
+              ".validate": "newData.hasChildren(['d', 't'])"
+            }
+          },
+          "cycles": {
+            "$i": {
+              ".validate": "newData.hasChildren(['from', 'to'])"
+            }
+          },
+          "$other": {
+            ".validate": false
+          }
         }
       }
     },
     "handoff": {
-      "$s": {
-        ".read": "$s.matches(/^[a-f0-9]{40}$/)",
-        ".write": "$s.matches(/^[a-f0-9]{40}$/) && (!data.exists() || !newData.exists())",
-        ".validate": "newData.hasChildren(['t','at']) && newData.child('t').isString() && newData.child('t').val().length < 4096 && newData.child('at').val() === now",
-        "t": {
-          ".validate": true
-        },
-        "at": {
-          ".validate": true
-        },
-        "$other": {
-          ".validate": false
-        }
-      }
+      ".read": false,
+      ".write": false
     }
   }
 }

@@ -3,7 +3,11 @@
   "hosting": {
     "public": ".",
     "ignore": ["firebase.json", "database.rules.json", ".firebaserc", ".gitignore", ".git/**", "tools/**", "README.md", "**/node_modules/**", "*-debug.log"],
-    "headers": [{ "source": "sw.js", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }, { "source": "version.json", "headers": [{ "key": "Cache-Control", "value": "no-store" }] }, { "source": "admin.@(html|js|css)", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }, { "source": "desktop-login.@(html|js)", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }, { "source": "/.well-known/assetlinks.json", "headers": [{ "key": "Content-Type", "value": "application/json" }] }]
+    "headers": [{ "source": "**", "headers": [{ "key": "X-Content-Type-Options", "value": "nosniff" }, { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }, { "key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=(), payment=()" }] },
+      { "source": "**/*.@(html|js|css|webmanifest)", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+      { "source": "/", "headers": [{ "key": "Cache-Control", "value": "no-cache" }, { "key": "X-Frame-Options", "value": "SAMEORIGIN" }] },
+      { "source": "**/*.html", "headers": [{ "key": "X-Frame-Options", "value": "SAMEORIGIN" }] },
+      { "source": "sw.js", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }, { "source": "version.json", "headers": [{ "key": "Cache-Control", "value": "no-store" }] }, { "source": "admin.@(html|js|css)", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }, { "source": "desktop-login.@(html|js)", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }, { "source": "/.well-known/assetlinks.json", "headers": [{ "key": "Content-Type", "value": "application/json" }] }]
   },
   "auth": {
     "providers": {

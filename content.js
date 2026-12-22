@@ -1,7 +1,7 @@
 /* Content the owner sends from the admin panel (admin.html): ads, notices, and the "new version ready" check.
    Shared by the dairy app (index.html) and the farmer app (farmer.html). Everything comes from the public
    "pub" branch of the database, which only admins can write. */
-const WEB_VERSION = '10.3.1';
+const WEB_VERSION = '10.4.0';
 const Pub = (() => {
   const KEY = 'milk.pub', SEEN = 'milk.seenNotices', FIRST = 'milk.firstRun';
   const cfg = typeof SYNC_CONFIG !== 'undefined' ? SYNC_CONFIG : {};
@@ -16,8 +16,13 @@ const Pub = (() => {
   if (!store.get(FIRST)) store.set(FIRST, String(Date.now()));
   const native = () => window.MilkNative || null, desktop = () => window.MilkDesktop || null;
 
-  async function load() {
+  let loadedAt = 0, used = false;
+  const born = Date.now();
+  for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => { used = true; }, { capture: true, passive: true });
+  async function load(force) {
     if (!base()) return;
+    if (!force && Date.now() - loadedAt < 10 * 60000) { checkVersion(); return; }   // notices and ads: at most every ten minutes
+    loadedAt = Date.now();
     try {
       const r = await fetch(`${base()}/pub.json${q}`, { cache: 'no-store' });
       if (r.ok) {
@@ -103,74 +108,54 @@ const Pub = (() => {
   }
 
   /* ---------- new version ---------- */
+  /** Waits (up to 20 s) until the newest files are saved on this device, then loads them. */
+  async function applyUpdate(v) {
+    const KEYT = 'milk.updTried';
+    let tried = ''; try { tried = sessionStorage.getItem(KEYT) || ''; } catch (e) { /* ignore */ }
+    try { sessionStorage.setItem(KEYT, v); } catch (e) { /* ignore */ }
+    try {
+      const reg = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : null;
+      if (reg && tried === v) {   // already tried once and the old version came back: drop the saved files and load from the server
+        await reg.unregister();
+        for (const k of await caches.keys()) await caches.delete(k);
+      } else if (reg) {
+        await reg.update().catch(() => {});
+        const w = reg.installing || reg.waiting;
+        if (w && w.state !== 'activated') await Promise.race([new Promise(r => w.addEventListener('statechange', () => { if (w.state === 'activated' || w.state === 'redundant') r(); })), new Promise(r => setTimeout(r, 20000))]);
+      }
+    } catch (e) { console.error(e); }
+    location.reload();
+  }
   async function checkVersion() {
     if (updateShown || !/^https?:/.test(location.protocol)) return;
     try {
       const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
       const j = await r.json();
-      if (j && j.v && j.v !== WEB_VERSION) {
+      if (j && typeof j.v === 'string' && j.v !== WEB_VERSION) {
         updateShown = true;
+        let tried = ''; try { tried = sessionStorage.getItem('milk.updTried') || ''; } catch (e) { /* ignore */ }
+        // Just opened and nothing touched yet: take the new version straight away, once.
+        if (!used && Date.now() - born < 8000 && tried !== j.v && !document.querySelector('dialog[open]')) return applyUpdate(j.v);
         const b = document.createElement('div'); b.className = 'updbar';
         b.innerHTML = `<span>${h(tt('newVersion'))}</span><button class="btn btn-sm btn-primary">${h(tt('refreshNow'))}</button>`;
-        b.querySelector('button').onclick = () => location.reload();
+        b.querySelector('button').onclick = ev => { ev.currentTarget.disabled = true; applyUpdate(j.v); };
         document.body.appendChild(b);
-      }
+      } else { try { sessionStorage.removeItem('milk.updTried'); } catch (e) { /* ignore */ } }
     } catch (e) { /* offline */ }
   }
 
   function start(context, changed) {
     if (context) ctx = context; if (changed) onChange = changed;
-    load();
+    load(true);
     setInterval(() => { if (!document.hidden) load(); }, 10 * 60000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
   }
   return { start, load, adsHtml, notices };
 })();
 
-/* Google sign-in for the Android app through Chrome. Google sign-in inside the app did not hand its answer back
-   on some phones, so the app opens the sign-in page in Chrome instead (the way the Windows app does). That page
-   leaves the Google ID token in the database under a one-time random code that only this phone knows; the app
-   picks it up, deletes it, and signs in. Nothing else can list or guess those codes. */
-const GHand = (() => {
-  const KEY = 'milk.gHand', MAX = 10 * 60 * 1000;
-  const cfg = typeof SYNC_CONFIG !== 'undefined' ? SYNC_CONFIG : {};
-  const dbUrl = () => cfg.databaseURL || '';
-  let timer = 0, cb = null;
-  const get = () => { try { const p = JSON.parse(localStorage.getItem(KEY) || 'null'); return p && /^[a-f0-9]{40}$/.test(p.s) && Date.now() - p.t < MAX ? p : null; } catch (e) { return null; } };
-  const clear = () => { try { localStorage.removeItem(KEY); } catch (e) { /* ignore */ } clearTimeout(timer); timer = 0; };
-  async function check() {
-    timer = 0;
-    const p = get(); if (!p) return clear();
-    if (document.visibilityState === 'visible') {
-      try {
-        const r = await fetch(`${dbUrl()}/handoff/${p.s}.json?${cfg.dbQuery || ''}`, { cache: 'no-store' });
-        const v = r.ok ? await r.json() : null;
-        if (v && typeof v.t === 'string') {
-          clear();
-          fetch(`${dbUrl()}/handoff/${p.s}.json?${cfg.dbQuery || ''}`, { method: 'DELETE' }).catch(() => {});
-          if (cb) cb(v.t);
-          return;
-        }
-      } catch (e) { /* offline for a moment: try again */ }
-    }
-    timer = setTimeout(check, 2500);
-  }
-  /** Start Google sign-in in Chrome. */
-  function start() {
-    const s = [...crypto.getRandomValues(new Uint8Array(20))].map(b => b.toString(16).padStart(2, '0')).join('');
-    try { localStorage.setItem(KEY, JSON.stringify({ s, t: Date.now() })); } catch (e) { /* ignore */ }
-    const host = cfg.authDomain || 'milk-register-54b35d.firebaseapp.com';   // not the app's own address, so it opens in Chrome
-    location.href = `https://${host}/desktop-login.html?v=3#android=1&state=${s}`;
-    if (!timer) timer = setTimeout(check, 4000);
-  }
-  /** Keep waiting for a sign-in started earlier (also after the page reloads); onToken gets the Google ID token. */
-  function resume(onToken) { cb = onToken; if (get() && !timer) timer = setTimeout(check, 500); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && get() && !timer) check(); }); }
-  return { start, resume, waiting: () => !!get() };
-})();
-
 /* Google sign-in inside the Android app (app version 10.3.0 and later). The app asks Google Play services for its
    account chooser and hands back the Google ID token, or Google's own error. The answer is kept by the app until
-   this page says it has it, so it cannot get lost. Older app versions use GHand (Chrome) above. */
+   this page says it has it, so it cannot get lost. Older app versions are asked to update. */
 const GNative = (() => {
   const N = () => window.MilkNative;
   const ok = () => !!(N() && typeof N().googleCheck === 'function');
