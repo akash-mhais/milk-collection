@@ -207,7 +207,7 @@
   const secH = (title, extra = '') => `<div class="sec-h"><h3>${esc(title)}</h3>${extra}</div>`;
   const moreBtn = n => n > ui.lim ? `<button class="btn showmore" data-act="more">${ic('chevron-down')}${esc(t('showMore'))} <span class="num">(${n - ui.lim})</span></button>` : '';
   const milkRow = x => `<li><span class="code">${ic(x.s === 'M' ? 'sun' : 'moon')}</span>
-      <div class="grow"><b>${esc(fday(x.d))}</b><small class="num">${esc(t('fat'))} ${esc(x.f || '–')} · ${esc(t('snf'))} ${esc(x.n || '–')} · ${money(x.r)}</small></div>
+      <div class="grow"><b>${esc(fday(x.d))}</b><small class="num segs"><span><i>${esc(t('fat'))} ${esc(x.f || '–')}</i><i>${esc(t('snf'))} ${esc(x.n || '–')}</i><i>${money(x.r)}</i></span></small></div>
       <div class="amt"><span class="mpill${x.s === 'E' ? ' e' : ''} num">${qtyf(x.q)} L · ${esc(sess(x.s))}</span><small class="num">${money(x.a)}</small></div></li>`;
   const txnRow = x => `<li><span class="code">${ic(x.t === 'feed' || x.t === 'feedcut' ? 'leaf' : x.t === 'payment' ? 'wallet' : 'hand-coins')}</span><div class="grow"><b>${esc(t('s_' + x.t))}</b><small>${esc(fday(x.d))}${x.n ? ' · ' + esc(x.n) : ''}</small></div>
       <div class="amt num${x.t === 'bonus' ? ' pos' : x.t === 'advance' || x.t === 'feed' ? '' : ' neg'}">${x.t === 'bonus' ? '+' : x.t === 'advance' || x.t === 'feed' ? '' : '−'}${money(x.a)}</div></li>`;

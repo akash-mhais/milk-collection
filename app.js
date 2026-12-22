@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '10.3.0';
+const APP_VERSION = '10.3.1';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -374,7 +374,7 @@ function startHtml() {
         <label class="field">${esc(t('password'))}<input id="aPass" type="password" autocomplete="current-password" maxlength="100"></label>
         <button class="btn btn-primary btn-lg" data-act="signIn">${esc(t('signIn'))}</button>
         <div class="actions fill"><button type="button" class="btn" data-act="signUp">${esc(t('createAccount'))}</button><button type="button" class="btn" data-act="forgot">${esc(t('forgot'))}</button></div></form></details>
-    <p class="note center">${esc(t('sameMethod'))}</p>
+    <p class="note center">${esc(t(typeof SYNC_CONFIG === 'object' && SYNC_CONFIG && SYNC_CONFIG.phone ? 'sameMethod' : 'sameMethodNoPhone'))}</p>
     <p class="note center legal">${esc(t('agreeNote'))} <a href="privacy.html">${esc(t('privacy'))}</a></p>
     <div class="start-links"><button class="linkbtn" data-act="noAccount">${esc(t('noAccount'))}</button><button class="linkbtn" data-act="roleBack">${ic('arrow-left')}${esc(t('back'))}</button></div>
     ${trust}</div></div>`;
@@ -836,7 +836,7 @@ function chart(from, to, fid) {
 }
 const milkRow = (m, act = 'editMilk') => { const f = farmerById(m.farmer); return `
   <li class="tap${m.id === ui.editMilk ? ' sel' : ''}" data-act="${act}" data-id="${m.id}"><span class="code num">${esc(f?.code ?? '?')}</span>
-    <div class="grow"><b>${esc(f?.name ?? '—')}</b><small class="num">${qtyf(m.qty)} L${m.fat ? ' · ' + esc(t('fat')) + ' ' + esc(m.fat) : ''}${m.snf ? ' · ' + esc(t('snf')) + ' ' + esc(m.snf) : ''} · ${money(m.rate)}</small></div>
+    <div class="grow"><b>${esc(f?.name ?? '—')}</b><small class="num segs"><span>${[`${qtyf(m.qty)} L`, m.fat ? `${esc(t('fat'))} ${esc(m.fat)}` : '', m.snf ? `${esc(t('snf'))} ${esc(m.snf)}` : '', money(m.rate)].filter(Boolean).map(x => `<i>${x}</i>`).join('')}</span></small></div>
     <div class="amt num">${money(m.amount)}</div></li>`; };
 const pendingFor = (date, session) => { const done = new Set(db.milk.filter(m => m.date === date && m.session === session).map(m => m.farmer)); return [...db.farmers].sort(codeSort).filter(f => !done.has(f.id) && f.status !== 'inactive'); };
 const pendingHtml = (pend, limit) => pend.length
@@ -891,7 +891,7 @@ function phoneHome({ td, tl, yl, sess, active, staff, pend, cf, ct, diff, farmer
   <div class="mh-b">
     <section class="mh-c mh-pend"><div class="mh-ch">${ic('clock')}<b>${esc(t('pending'))}</b></div>
       ${pend.length ? `<span class="mh-pill"><span class="num">${pend.length}</span> ${esc(t('farmers'))}</span>
-      <ul>${pend.slice(0, 5).map(f => `<li><button class="mh-pf" data-act="pick" data-id="${f.id}">${avatar(f)}<span><b>${esc(f.name)}</b><small class="num">#${esc(f.code)}</small></span></button>${f.phone ? `<button class="mh-rm" data-act="remind" data-id="${f.id}" aria-label="${esc(t('remind'))}">${ic('bell')}</button>` : ''}</li>`).join('')}</ul>
+      <ul>${pend.slice(0, 5).map(f => `<li><button class="mh-pf" data-act="pick" data-id="${f.id}" title="${esc(f.name)}">${avatar(f)}<span><b>${esc(String(f.name).trim().split(/\s+/)[0])}</b><small class="num">#${esc(f.code)}</small></span></button>${f.phone ? `<button class="mh-rm" data-act="remind" data-id="${f.id}" aria-label="${esc(t('remind'))}">${ic('bell')}</button>` : ''}</li>`).join('')}</ul>
       <button class="mh-more" data-act="tab" data-v="entry">${esc(t('viewAll'))}${ic('chevron-right')}</button>`
       : `<p class="done">${ic('circle-check')}<span>${esc(t('allDone'))}</span></p>`}
     </section>
@@ -1108,7 +1108,7 @@ function farmerProfile(f) {
     body = `${secH(t('milkEntries'), `<span class="badge">${ms.length}</span>`)}
       ${ms.length ? `<div class="bacts"><button class="btn btn-sm" data-act="printFarmer">${ic('printer')}${esc(t('printStatement'))}</button><button class="btn btn-sm" data-act="printYear">${ic('calendar')}${esc(t('yearStatement'))}</button><button class="btn btn-sm" data-act="waStatement" data-id="${f.id}">${ic('whatsapp')}WhatsApp</button></div>` : ''}
       <div class="card flush">${ms.length ? `<ul class="list">${ms.slice(0, ui.lim).map(m => `<li class="tap" data-act="openMilk" data-id="${m.id}"><span class="code">${ic(m.session === 'M' ? 'sun' : 'moon')}</span>
-        <div class="grow"><b>${esc(fday(m.date))}</b><small class="num">${esc(t('fat'))} ${esc(m.fat || '–')} · ${esc(t('snf'))} ${esc(m.snf || '–')} · ${money(m.rate)}</small></div>
+        <div class="grow"><b>${esc(fday(m.date))}</b><small class="num segs"><span><i>${esc(t('fat'))} ${esc(m.fat || '–')}</i><i>${esc(t('snf'))} ${esc(m.snf || '–')}</i><i>${money(m.rate)}</i></span></small></div>
         <div class="amt"><span class="mpill${m.session === 'E' ? ' e' : ''} num">${qtyf(m.qty)} L · ${esc(sessName(m.session))}</span><small class="num">${money(m.amount)}</small></div></li>`).join('')}</ul>` : empty('milk', t('noEntries'))}</div>${moreBtn(ms.length)}`;
   } else if (ui.fTab === 'account') {
     const tot = k => sum(ts.filter(x => k.includes(x.type)), 'amount');
@@ -1245,7 +1245,7 @@ SUBS.sync = () => {
       <div class="balance"><span class="lbl">${esc(t('signedInAs'))}</span><b class="mail">${esc(Sync.email())}</b><span class="muted small" id="syncStatus">${esc(Sync.statusText())}</span></div>
       <div class="actions top0"><button class="btn btn-primary" data-act="syncNow">${ic('refresh-cw')}${esc(t('syncNow'))}</button>
         <button class="btn" data-act="signOut">${ic('log-out')}${esc(t('signOut'))}</button></div></div>
-    <p class="note">${esc(t('syncIntro'))}</p><p class="note">${esc(t('sameMethod'))}</p>`;
+    <p class="note">${esc(t('syncIntro'))}</p><p class="note">${esc(t(typeof SYNC_CONFIG === 'object' && SYNC_CONFIG && SYNC_CONFIG.phone ? 'sameMethod' : 'sameMethodNoPhone'))}</p>`;
   const phone = Sync.phoneOn(), tab = phone ? ui.authTab : 'email';
   const phoneForm = ui.otpFor ? `<form id="otpForm" novalidate>
       <p class="note">${esc(t('otpSent'))} <b class="ink num">${esc(ui.otpFor)}</b></p>
@@ -1265,7 +1265,7 @@ SUBS.sync = () => {
     <div class="or"><span>${esc(t('or'))}</span></div>
     ${phone ? `<div class="seg" role="group"><button data-act="authTab" data-v="phone" class="${tab === 'phone' ? 'on' : ''}">${ic('phone')}${esc(t('mobile'))}</button><button data-act="authTab" data-v="email" class="${tab === 'email' ? 'on' : ''}">${esc(t('email'))}</button></div>` : ''}
     ${tab === 'phone' ? phoneForm : emailForm}</div>
-    <p class="note">${esc(t('sameMethod'))}</p>`;
+    <p class="note">${esc(t(typeof SYNC_CONFIG === 'object' && SYNC_CONFIG && SYNC_CONFIG.phone ? 'sameMethod' : 'sameMethodNoPhone'))}</p>`;
 };
 let authBusy = false;
 async function authRun(fn) {
@@ -1337,7 +1337,7 @@ SUBS.accounts = () => {
   return `${mine.length > 1 ? `<div class="chips">${mine.map(([k, l]) => chipBtn('acct', k, t(l), ui.acct === k)).join('')}</div>` : ''}
   ${ui.acct === 'sale' || ui.acct === 'ptx' ? plantCards() : ''}${ui.acct === 'oadv' ? peopleCards() : ''}
   ${ui.acct === 'stock' && stockNow().length ? `<div class="card"><div class="card-h"><h2>${esc(t('stockInHand'))}</h2></div><dl class="kv">${stockNow().map(([k, q]) => `<dt>${esc(k)}</dt><dd class="${q < 0 ? 'neg' : ''}">${r2(q)}</dd>`).join('')}</dl></div>` : ''}
-  ${rows.length ? `<div class="acsum"><span class="stat-ic">${ic({ txn: 'hand-coins', expense: 'wallet', sale: 'truck', ptx: 'bank', oadv: 'user-circle', loan: 'bank', stock: 'package' }[ui.acct] || 'wallet')}</span><div><span>${esc(t(ui.acct === 'oadv' ? 'totalOwed' : 'total'))}</span><b class="num">${money(ui.acct === 'oadv' ? Math.max(0, r2(sum(people().map(o => ({ a: Math.max(0, o.take - o.cut) })), 'a'))) : sum(rows, 'amount'))}</b></div><small class="num">${rows.length} ${esc(t('entriesN'))}</small></div>` : ''}
+  ${rows.length ? `<div class="acsum"><span class="stat-ic">${ic({ txn: 'hand-coins', expense: 'wallet', sale: 'truck', ptx: 'bank', oadv: 'user-circle', loan: 'bank', stock: 'package' }[ui.acct] || 'wallet')}</span><div><span>${esc(t(ui.acct === 'oadv' ? 'totalOwed' : 'total'))}</span><b class="num">${money(ui.acct === 'oadv' ? Math.max(0, r2(sum(people().map(o => ({ a: Math.max(0, o.take - o.cut) })), 'a'))) : sum(rows, 'amount'))}</b></div><small class="num">${rows.length} ${esc(t(rows.length === 1 ? 'entryOne' : 'entriesN'))}</small></div>` : ''}
   <div class="toolbar acts">
     ${ui.acct === 'txn' ? `<button class="btn" data-act="addRec" data-kind="product">${ic('package')}${esc(t('addProduct'))}</button>` : ''}
     ${ui.acct === 'stock' ? `<button class="btn" data-act="addRec" data-kind="product">${ic('package')}${esc(t('addProduct'))}</button>` : ''}
@@ -1512,7 +1512,7 @@ function histListHtml() {
     if (dk !== day) { html += `${day ? '</ul></div>' : ''}<div class="sec-h"><h3>${esc(fdate(dk))}</h3></div><div class="card flush"><ul class="list hist">`; day = dk; }
     const undo = canUndo(x) ? `<button class="btn btn-sm" data-act="histUndo" data-id="${esc(x.id)}">${ic(x.act === 'delete' ? 'refresh-cw' : x.act === 'add' ? 'trash-2' : 'arrow-left')}${esc(t(x.act === 'delete' ? 'putBack' : x.act === 'add' ? 'removeIt' : 'undoChange'))}</button>` : '';
     html += `<li><span class="stat-ic${cls}">${ic(icn)}</span>
-      <div class="grow"><b>${esc(t(lb))} · ${esc(t('k_' + x.kind))}</b><small class="wrap">${esc(x.text)}</small>
+      <div class="grow"><b>${esc(t(lb))}${x.act === 'settings' ? '' : ' · ' + esc(t('k_' + x.kind))}</b><small class="wrap">${esc(x.text)}</small>
         <small>${esc(tf.format(d))} · ${esc(t(x.who === 'staff' ? 'staff' : 'owner'))}${x.dev ? ' · ' + esc(x.dev) : ''}</small>${undo ? `<div class="hundo">${undo}</div>` : ''}</div></li>`;
   }
   return html + '</ul></div>' + moreBtn(rows.length);
@@ -2400,6 +2400,7 @@ function render() {
   $('#lockBtn').hidden = !lockCfg().owner; $('#lockBtn').innerHTML = ic('lock');
   Sync.paint(true);
   $('#title').textContent = ui.tab === 'home' ? name : pageTitle() || t(ui.tab);
+  $('#title').classList.toggle('long', $('#title').textContent.length > 15);
   $('#sub').textContent = fdate(today());
   $('#nav').innerHTML = `<div class="brand"><span class="logo pic">${brandMark()}</span><b>${esc(name)}</b></div>` +
     TABS.filter(([k]) => !isStaff() || STAFF_TABS.includes(k)).map(([k, icon]) => `<button data-act="tab" data-v="${k}" class="t-${k}${ui.tab === k && !(k === 'more' && pageId()) ? ' on' : ''}"${ui.tab === k ? ' aria-current="page"' : ''}>${ic(icon)}<span>${esc(t(k))}</span></button>`).join('') +
