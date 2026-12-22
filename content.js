@@ -1,7 +1,7 @@
 /* Content the owner sends from the admin panel (admin.html): ads, notices, and the "new version ready" check.
    Shared by the dairy app (index.html) and the farmer app (farmer.html). Everything comes from the public
    "pub" branch of the database, which only admins can write. */
-const WEB_VERSION = '10.2.7';
+const WEB_VERSION = '10.3.0';
 const Pub = (() => {
   const KEY = 'milk.pub', SEEN = 'milk.seenNotices', FIRST = 'milk.firstRun';
   const cfg = typeof SYNC_CONFIG !== 'undefined' ? SYNC_CONFIG : {};
@@ -166,4 +166,37 @@ const GHand = (() => {
   /** Keep waiting for a sign-in started earlier (also after the page reloads); onToken gets the Google ID token. */
   function resume(onToken) { cb = onToken; if (get() && !timer) timer = setTimeout(check, 500); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && get() && !timer) check(); }); }
   return { start, resume, waiting: () => !!get() };
+})();
+
+/* Google sign-in inside the Android app (app version 10.3.0 and later). The app asks Google Play services for its
+   account chooser and hands back the Google ID token, or Google's own error. The answer is kept by the app until
+   this page says it has it, so it cannot get lost. Older app versions use GHand (Chrome) above. */
+const GNative = (() => {
+  const N = () => window.MilkNative;
+  const ok = () => !!(N() && typeof N().googleCheck === 'function');
+  let wait = null, seen = 0, late = null;
+  const stop = () => { if (wait) { clearInterval(wait.poll); clearTimeout(wait.timer); } wait = null; };
+  // A plain "cancelled by the user" is not an error; anything else Google says is shown with its code.
+  const asError = r => r.e === 'cancel' && (!r.d || /cancel|user/i.test(r.d.split(' / ')[0])) ? { code: 'auth/popup-closed-by-user' }
+    : { code: 'auth/native-' + (r.e === 'cancel' ? 'g16' : r.e), detail: r.d || '' };
+  window.milkGoogleReply = json => {
+    let r = null; try { r = JSON.parse(json); } catch (e) { return; }
+    try { N().googleAck(); } catch (e) { /* ignore */ }
+    if (!r || r.id === seen) return;
+    seen = r.id;
+    const w = wait; stop();
+    if (w) { if (r.t) w.res(r.t); else w.rej(asError(r)); }
+    else if (r.t && late) late(r.t);   // the page was reloaded while the account chooser was open
+  };
+  /** Opens Google's account chooser in the app. Gives the Google ID token. */
+  const start = () => new Promise((res, rej) => {
+    stop();
+    wait = { res, rej,
+      poll: setInterval(() => { try { N().googleCheck(); } catch (e) { /* ignore */ } }, 900),
+      timer: setTimeout(() => { const w = wait; stop(); if (w) w.rej({ code: 'auth/native-no-reply' }); }, 180000) };
+    try { N().googleSignIn(); } catch (e) { stop(); rej({ code: 'auth/native-start' }); }
+  });
+  /** After a page reload: collect an answer that came while the page was away. */
+  const resume = onToken => { late = onToken; if (ok()) try { N().googleCheck(); } catch (e) { /* ignore */ } };
+  return { ok, start, resume };
 })();

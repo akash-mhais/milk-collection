@@ -40,6 +40,7 @@
     fa.useDeviceLanguage();
     fa.getRedirectResult().catch(e => { console.error(e); });
     if (window.MilkNative && typeof GHand !== 'undefined') GHand.resume(tok => fa.signInWithCredential(firebase.auth.GoogleAuthProvider.credential(tok)).catch(e => { console.error(e); ui.err = 'authFail'; render(); }));
+    if (typeof GNative !== 'undefined' && GNative.ok()) GNative.resume(tok => fa.signInWithCredential(firebase.auth.GoogleAuthProvider.credential(tok)).catch(e => { console.error(e); ui.err = 'authFail'; render(); }));
     fa.onAuthStateChanged(async u => { gUser = u; gReady = true; if (u) await loadGoogle(); else { gEntries = null; if (st.mode === 'google') { data = null; } } render(); });
   }
   // Inside the Android app Google sign-in is done by the phone itself, which hands back an ID token.
@@ -49,7 +50,12 @@
     (window.MilkNative || window.MilkDesktop).googleSignIn();
   });
   async function googleIn() {
-    if (window.MilkNative && typeof GHand !== 'undefined') { GHand.start(); return; }   // Android: sign in through Chrome
+    if (typeof GNative !== 'undefined' && GNative.ok()) {   // Android app 10.3+: Google's account chooser inside the app
+      try { await fa.signInWithCredential(firebase.auth.GoogleAuthProvider.credential(await GNative.start())); }
+      catch (e) { console.error(e); if (!/popup-closed/.test(e && e.code || '')) { ui.err = 'authFail'; ui.errCode = String(e && e.code || '').replace(/^auth\//, '') + (e && e.detail ? ': ' + e.detail : ''); render(); } }
+      return;
+    }
+    if (window.MilkNative && typeof GHand !== 'undefined') { GHand.start(); return; }   // older Android app: sign in through Chrome
     if (window.MilkNative || window.MilkDesktop) { try { await nativeGoogle(); } catch (e) { if (!/popup-closed/.test(e.code || '')) { ui.err = 'authFail'; render(); } } return; }
     const p = new firebase.auth.GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' });
     if (standalone()) return fa.signInWithRedirect(p);
@@ -296,17 +302,17 @@
         <img class="hero-pic" src="icons/icon-512.png" alt="">
         <h1 class="start-title">${esc(t('welcome'))}</h1><p class="start-sub">${esc(t('farmerSignIn'))}</p>
         ${fa ? `<button class="btn btn-lg gbtn" data-act="google">${G_LOGO}${esc(t('withGoogle'))}</button>` : ''}
-        ${ui.err ? `<div class="notice">${ic('triangle-alert')}<span>${esc(t(ui.err))}</span></div>` : ''}
+        ${ui.err ? `<div class="notice">${ic('triangle-alert')}<span>${esc(t(ui.err))}${ui.err === 'authFail' && ui.errCode ? ` (${esc(ui.errCode)})` : ''}</span></div>` : ''}
         <button class="btn btn-lg" data-act="linkMode">${ic('key')}${esc(t('haveLink'))}</button>
         <div class="start-links"><a class="linkbtn" href="index.html#choose">${ic('storefront')}${esc(t('imDairy'))}</a></div>${trust}</div></div>`;
     else if (!st.token) html = card(t('haveLink'), esc(t('noLink')), `
         <form id="linkForm" novalidate><label class="field">${esc(t('pasteLink'))}<input id="link" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="https://…/farmer.html#…"></label>
-        ${ui.err ? `<div class="notice">${ic('triangle-alert')}<span>${esc(t(ui.err))}</span></div>` : ''}
+        ${ui.err ? `<div class="notice">${ic('triangle-alert')}<span>${esc(t(ui.err))}${ui.err === 'authFail' && ui.errCode ? ` (${esc(ui.errCode)})` : ''}</span></div>` : ''}
         <button class="btn btn-primary btn-lg">${esc(t('continue'))}</button>
         <div class="actions fill"><button type="button" class="btn" data-act="linkBack">${ic('arrow-left')}${esc(t('back'))}</button></div></form>${trust}`);
     else if (!data) html = card(t('pin'), esc(t('enterPin')), `
         <form id="pinForm" novalidate><label class="field">${esc(t('pin'))}<input id="pin" class="big" type="password" inputmode="numeric" autocomplete="off" maxlength="8"></label>
-        ${ui.err ? `<div class="notice">${ic('triangle-alert')}<span>${esc(t(ui.err))}</span></div>` : ''}
+        ${ui.err ? `<div class="notice">${ic('triangle-alert')}<span>${esc(t(ui.err))}${ui.err === 'authFail' && ui.errCode ? ` (${esc(ui.errCode)})` : ''}</span></div>` : ''}
         <button class="btn btn-primary btn-lg"${ui.busy ? ' disabled' : ''}>${esc(t(ui.busy ? 'syncing' : 'open'))}</button>
         <div class="actions fill"><button type="button" class="btn" data-act="forget">${esc(t('otherLink'))}</button></div></form>${trust}`);
     else html = view();

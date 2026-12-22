@@ -1,7 +1,7 @@
 'use strict';
 /* Milk Collection — offline-first web app. Data lives on this device (see store.js) and syncs when signed in (sync.js). */
 
-const APP_VERSION = '10.2.7';
+const APP_VERSION = '10.3.0';
 const KEY = 'milkCollection.v2';
 const SNAP_KEY = KEY + '.snapshot';       // copy of the data as it was at the start of the day
 const SNAP_DATE_KEY = KEY + '.snapshotDate';
@@ -28,7 +28,7 @@ const blankRates = () => ({ mode: 'fixed', fixed: '', fatRate: '', snfRate: '', 
 const blankDb = () => ({
   v: 2,
   settings: { dairyName: '', lang: 'en', theme: 'auto', slipVia: 'wa', quality: 'snf', billDays: 10, lastBackup: '', rates: { cow: blankRates(), buffalo: blankRates() } },
-  farmers: [], milk: [], txns: [], expenses: [], sales: [], ptx: [], loans: [], stock: [], log: []
+  farmers: [], milk: [], txns: [], expenses: [], sales: [], ptx: [], oadv: [], loans: [], stock: [], log: []
 });
 
 function normalize(obj) {
@@ -40,7 +40,7 @@ function normalize(obj) {
   };
   if (!I18N[out.settings.lang]) out.settings.lang = 'en';
   if (!['auto', 'light', 'dark'].includes(out.settings.theme)) out.settings.theme = 'auto';
-  for (const k of ['farmers', 'milk', 'txns', 'expenses', 'sales', 'ptx', 'loans', 'stock', 'log']) if (!Array.isArray(out[k])) out[k] = [];
+  for (const k of ['farmers', 'milk', 'txns', 'expenses', 'sales', 'ptx', 'oadv', 'loans', 'stock', 'log']) if (!Array.isArray(out[k])) out[k] = [];
   return out;
 }
 
@@ -82,7 +82,7 @@ function planBlocked() {
    Kept on this device (compressed): one per day for 7 days, plus the 3 latest taken before a restore and before
    "delete all". The cloud keeps one per day for 30 days (sync.js). Restoring only adds back what is missing. */
 const COPIES_KEY = KEY + '.copies';
-const COLLS = ['farmers', 'milk', 'txns', 'expenses', 'sales', 'ptx', 'loans', 'stock', 'log'];
+const COLLS = ['farmers', 'milk', 'txns', 'expenses', 'sales', 'ptx', 'oadv', 'loans', 'stock', 'log'];
 const counts = o => ({ f: (o.farmers || []).length, m: (o.milk || []).length, x: (o.txns || []).length });
 async function pack(s) {
   if (typeof CompressionStream === 'undefined') return 'j:' + s;
@@ -468,6 +468,7 @@ const recLine = (kind, x) => kind === 'farmer' ? `${x.code} · ${x.name}`
   : kind === 'txn' ? `${farmerLabel(farmerById(x.farmer))} · ${fday(x.date)} · ${t('s_' + x.type)} ${money(x.amount)}`
     : kind === 'expense' ? `${fday(x.date)} · ${t('cat_' + x.category)} ${money(x.amount)}`
       : kind === 'sale' ? `${fday(x.date)} · ${x.buyer || ''} ${qtyf(x.qty)} L ${money(x.amount)}`
+        : kind === 'oadv' ? `${x.person || ''} · ${fday(x.date)} · ${t('s_' + x.type)} ${money(x.amount)}`
         : `${fday(x.date)} · ${x.item || x.note || ''} ${money(x.amount || 0)}`;
 
 /* ---------- receipt pictures for WhatsApp (drawn on a canvas, no outside library) ---------- */
@@ -1214,18 +1215,18 @@ const SUBS = {};
 // Every page outside the main tabs: [id, icon, title key, group, account tab]. Shown in the sidebar on wide screens
 // and as one-tap tiles on the More page on phones.
 const PAGES = [
-  ['plant', 'truck', 'plantAcct', 'gDairy', 'sale'], ['faccount', 'hand-coins', 'farmerAcct', 'gDairy', 'txn'], ['feedpage', 'package', 'feedStock', 'gDairy', 'stock'], ['expensepage', 'wallet', 'expenses', 'gDairy', 'expense'],
+  ['plant', 'truck', 'plantAcct', 'gDairy', 'sale'], ['lender', 'user-circle', 'personAdv', 'gDairy', 'oadv'], ['faccount', 'hand-coins', 'farmerAcct', 'gDairy', 'txn'], ['feedpage', 'package', 'feedStock', 'gDairy', 'stock'], ['expensepage', 'wallet', 'expenses', 'gDairy', 'expense'],
   ['report', 'chart-column', 'report', 'gReports'], ['bonus', 'banknote', 'bonus', 'gReports'], ['rates', 'sliders-horizontal', 'rateChart', 'gReports'],
   ['sync', 'cloud', 'sync', 'gApp'], ['backup', 'database-backup', 'backup', 'gApp'], ['history', 'history', 'history', 'gApp'], ['plan', 'key', 'plan', 'gApp'], ['settings', 'settings', 'settings', 'gApp']
 ];
-const ACCT_GROUP = { sale: 'plant', ptx: 'plant', txn: 'faccount', stock: 'feedpage', expense: 'expensepage' };
+const ACCT_GROUP = { sale: 'plant', ptx: 'plant', oadv: 'lender', txn: 'faccount', stock: 'feedpage', expense: 'expensepage' };
 /** Which page of PAGES is open (the four account pages all use the "accounts" screen). */
 const pageId = () => ui.tab !== 'more' ? '' : ui.sub === 'accounts' ? ACCT_GROUP[ui.acct] : ui.sub;
 /** Pages listed in the side menu and on More. Plan & activation opens from Settings. */
 const MENU = PAGES.filter(p => p[0] !== 'plan');
 const pageTitle = () => { const p = PAGES.find(x => x[0] === pageId()); return p ? t(p[2]) : ''; };
 const pageBtn = ([id, icon, title, , acct], cls) => `<button class="${cls}${pageId() === id || (id === 'settings' && pageId() === 'plan') ? ' on' : ''}" data-act="page" data-v="${id}"${pageId() === id ? ' aria-current="page"' : ''}>${cls === 'tile' ? `<span class="stat-ic">${ic(icon)}</span>` : ic(icon)}<span>${esc(t(title))}</span></button>`;
-const PAGE_DESC = { plant: 'plantDesc', faccount: 'farmerAcctDesc', feedpage: 'feedDesc', expensepage: 'expenseDesc', report: 'reportDesc', bonus: 'bonusDesc', rates: 'ratesDesc', sync: 'syncDesc', backup: 'backupDesc', history: 'historyDesc', plan: 'planDesc', settings: 'settingsDesc' };
+const PAGE_DESC = { plant: 'plantDesc', lender: 'personAdvDesc', faccount: 'farmerAcctDesc', feedpage: 'feedDesc', expensepage: 'expenseDesc', report: 'reportDesc', bonus: 'bonusDesc', rates: 'ratesDesc', sync: 'syncDesc', backup: 'backupDesc', history: 'historyDesc', plan: 'planDesc', settings: 'settingsDesc' };
 const pageHead = () => { const p = PAGES.find(x => x[0] === pageId()); return p ? `<div class="pghead"><span class="stat-ic">${ic(p[1])}</span><p>${esc(t(PAGE_DESC[p[0]]))}</p></div>` : ''; };
 const hic = (icon, title, extra = '') => `<div class="card-h ich"><h2><span class="hic">${ic(icon)}</span>${esc(title)}</h2>${extra}</div>`;
 const SUB_TITLE = { sync: 'sync', accounts: 'accounts', report: 'report', bonus: 'bonus', rates: 'rateChart', backup: 'backup', history: 'history', settings: 'settings' };
@@ -1274,7 +1275,7 @@ async function authRun(fn) {
   finally { authBusy = false; }
 }
 // A short code after the message (for example "(native-no-reply)") tells support what went wrong.
-const authCode = e => { const c = String(e && e.code || '').replace(/^auth\//, ''); return c && !/^(invalid-credential|wrong-password|user-not-found|invalid-email|email-already-in-use|weak-password)$/.test(c) ? ` (${c})` : ''; };
+const authCode = e => { const c = String(e && e.code || '').replace(/^auth\//, ''); return c && !/^(invalid-credential|wrong-password|user-not-found|invalid-email|email-already-in-use|weak-password)$/.test(c) ? ` (${c}${e.detail ? ': ' + e.detail : ''})` : ''; };
 window.addEventListener('milk-auth-error', e => notify(t(e.detail.m) + authCode(e.detail), 'error'));
 window.addEventListener('milk-auth-wait', () => setTimeout(() => notify(t('gChrome')), 600));
 function authEmail(kind) {
@@ -1289,8 +1290,20 @@ const payDate = () => ui.billTo < today() ? ui.billTo : today();
 const payNote = () => ui.billTo < today() ? `${t('paid')} ${fday(today())}` : '';
 const loanLeft = l => r2(num(l.amount) - sum(db.txns.filter(x => x.loan === l.id), 'amount'));
 
+/** Advances the dairy took from a person (not the plant, not a farmer): one line per person with what was taken and what was deducted. */
+const personKey = n => String(n || '').trim().toLowerCase();
+function people() {
+  const m = new Map();
+  for (const x of [...db.oadv].sort((a, b) => a.date.localeCompare(b.date))) {
+    const k = personKey(x.person); if (!k) continue;
+    const o = m.get(k) || m.set(k, { name: String(x.person).trim(), take: 0, cut: 0 }).get(k);
+    o[x.type === 'ocut' ? 'cut' : 'take'] += num(x.amount);
+  }
+  return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
 SUBS.accounts = () => {
-  const seg = [['txn', 'farmerAcct'], ['stock', 'feedStock'], ['sale', 'plantMilk'], ['ptx', 'plantMoney'], ['expense', 'expenses']];
+  const seg = [['txn', 'farmerAcct'], ['stock', 'feedStock'], ['sale', 'plantMilk'], ['ptx', 'plantMoney'], ['oadv', 'personAdv'], ['expense', 'expenses']];
   const plants = () => {
     const m = {}, at = b => { const k = String(b || '').trim() || t('plant'); return m[k] || (m[k] = { l: 0, milk: 0, adv: 0, rec: 0 }); };
     for (const x of db.sales) { const o = at(x.buyer); o.l += num(x.qty); o.milk += num(x.amount); }
@@ -1300,6 +1313,9 @@ SUBS.accounts = () => {
   const plantCards = () => plants().map(([name, o]) => { const bal = r2(o.milk - o.adv - o.rec); return `<div class="card"><div class="card-h"><h2>${esc(name)}</h2></div>
     <dl class="kv"><dt>${esc(t('milkSupplied'))}</dt><dd>${qtyf(o.l)} L · ${money(o.milk)}</dd><dt>${esc(t('advTaken'))}</dt><dd>${minus(o.adv)}</dd><dt>${esc(t('received'))}</dt><dd>${minus(o.rec)}</dd>
       <dt class="tot">${esc(t(bal < 0 ? 'youOwePlant' : 'plantOwes'))}</dt><dd class="tot${bal < 0 ? ' neg' : ''}">${money(Math.abs(bal))}</dd></dl></div>`; }).join('');
+  const peopleCards = () => people().map(o => { const bal = r2(o.take - o.cut); return `<div class="card"><div class="card-h"><h2>${esc(o.name)}</h2>${bal > 0 ? `<button class="btn btn-sm" data-act="addRec" data-kind="oadv" data-type="ocut" data-person="${esc(o.name)}">${ic('banknote')}${esc(t('deduct'))}</button>` : ''}</div>
+    <dl class="kv"><dt>${esc(t('advTaken'))}</dt><dd>${money(o.take)}</dd><dt>${esc(t('advDeducted'))}</dt><dd>${minus(o.cut)}</dd>
+      <dt class="tot">${esc(t(bal < 0 ? 'personOwes' : 'youOwePerson'))}</dt><dd class="tot${bal > 0 ? ' neg' : ''}">${money(Math.abs(bal))}</dd></dl></div>`; }).join('');
   const stockNow = () => {
     const m = {};
     for (const x of db.stock) m[x.item] = (m[x.item] || 0) + num(x.qty);
@@ -1314,23 +1330,25 @@ SUBS.accounts = () => {
     sale: x => [x.buyer || t('sales'), `${qtyf(x.qty)} L × ${money(x.rate)}${num(x.sent) ? ` · ${t('shortage')} ${qtyf(num(x.sent) - num(x.qty))} L` : ''}${num(x.fat) ? ` · ${t('fat')} ${x.fat}` : ''}`],
     loan: x => [farmerLabel(farmerById(x.farmer)), `${t('emi')} ${money(x.emi)} · ${t('outstanding')} ${money(loanLeft(x))}`],
     stock: x => [x.item, `${x.qty} × ${money(x.rate)}${x.note ? ' · ' + x.note : ''}`],
-    ptx: x => [x.buyer || t('plant'), [t('s_' + x.type), x.note].filter(Boolean).join(' · ')]
+    ptx: x => [x.buyer || t('plant'), [t('s_' + x.type), x.note].filter(Boolean).join(' · ')],
+    oadv: x => [x.person || '–', [t('s_' + x.type), x.note].filter(Boolean).join(' · ')]
   }[ui.acct];
   const mine = seg.filter(([k]) => ACCT_GROUP[k] === ACCT_GROUP[ui.acct]), isPlant = ACCT_GROUP[ui.acct] === 'plant';
   return `${mine.length > 1 ? `<div class="chips">${mine.map(([k, l]) => chipBtn('acct', k, t(l), ui.acct === k)).join('')}</div>` : ''}
-  ${ui.acct === 'sale' || ui.acct === 'ptx' ? plantCards() : ''}
+  ${ui.acct === 'sale' || ui.acct === 'ptx' ? plantCards() : ''}${ui.acct === 'oadv' ? peopleCards() : ''}
   ${ui.acct === 'stock' && stockNow().length ? `<div class="card"><div class="card-h"><h2>${esc(t('stockInHand'))}</h2></div><dl class="kv">${stockNow().map(([k, q]) => `<dt>${esc(k)}</dt><dd class="${q < 0 ? 'neg' : ''}">${r2(q)}</dd>`).join('')}</dl></div>` : ''}
-  ${rows.length ? `<div class="acsum"><span class="stat-ic">${ic({ txn: 'hand-coins', expense: 'wallet', sale: 'truck', ptx: 'bank', loan: 'bank', stock: 'package' }[ui.acct] || 'wallet')}</span><div><span>${esc(t('total'))}</span><b class="num">${money(sum(rows, 'amount'))}</b></div><small class="num">${rows.length} ${esc(t('entriesN'))}</small></div>` : ''}
+  ${rows.length ? `<div class="acsum"><span class="stat-ic">${ic({ txn: 'hand-coins', expense: 'wallet', sale: 'truck', ptx: 'bank', oadv: 'user-circle', loan: 'bank', stock: 'package' }[ui.acct] || 'wallet')}</span><div><span>${esc(t(ui.acct === 'oadv' ? 'totalOwed' : 'total'))}</span><b class="num">${money(ui.acct === 'oadv' ? Math.max(0, r2(sum(people().map(o => ({ a: Math.max(0, o.take - o.cut) })), 'a'))) : sum(rows, 'amount'))}</b></div><small class="num">${rows.length} ${esc(t('entriesN'))}</small></div>` : ''}
   <div class="toolbar acts">
     ${ui.acct === 'txn' ? `<button class="btn" data-act="addRec" data-kind="product">${ic('package')}${esc(t('addProduct'))}</button>` : ''}
     ${ui.acct === 'stock' ? `<button class="btn" data-act="addRec" data-kind="product">${ic('package')}${esc(t('addProduct'))}</button>` : ''}
     ${isPlant ? `<button class="btn${ui.acct === 'ptx' ? ' btn-primary' : ''}" data-act="addRec" data-kind="ptx">${ic('bank')}${esc(t('addPlantTxn'))}</button><button class="btn${ui.acct === 'sale' ? ' btn-primary' : ''}" data-act="addRec" data-kind="sale">${ic('truck')}${esc(t('addSale'))}</button>`
+      : ui.acct === 'oadv' ? `<button class="btn" data-act="addRec" data-kind="oadv" data-type="ocut">${ic('banknote')}${esc(t('deduct'))}</button><button class="btn btn-primary" data-act="addRec" data-kind="oadv" data-type="otake">${ic('plus')}${esc(t('s_otake'))}</button>`
       : `<button class="btn btn-primary" data-act="addRec" data-kind="${ui.acct}">${ic('plus')}${esc(t(F.title))}</button>`}</div>
   <div class="card flush">${rows.length ? `<ul class="list">${rows.slice(0, ui.lim).map(x => { const [a, b] = line(x); return `
       <li class="tap" data-act="editRec" data-kind="${ui.acct}" data-id="${x.id}">
         <div class="grow"><b>${esc(a)}</b><small>${esc(fday(x.date))}${b ? ' · ' + esc(b) : ''}</small></div>
         <div class="amt num">${money(x.amount)}</div>${ic('chevron-right', 'chev')}</li>`; }).join('')}</ul>`
-      : empty({ txn: 'hand-coins', expense: 'truck', sale: 'truck', ptx: 'bank', loan: 'bank', stock: 'package' }[ui.acct], t('noEntries'))}</div>${moreBtn(rows.length)}`;
+      : empty({ txn: 'hand-coins', expense: 'truck', sale: 'truck', ptx: 'bank', oadv: 'user-circle', loan: 'bank', stock: 'package' }[ui.acct], t('noEntries'))}</div>${moreBtn(rows.length)}`;
 };
 
 SUBS.report = () => {
@@ -1730,13 +1748,14 @@ const FORMS = {
   sale: { store: 'sales', title: 'addSale', fields: [['date', 'date', 'date'], ['buyer', 'text', 'buyer'], ['sent', 'number', 'sentQty'], ['qty', 'number', 'acceptedQty'], ['fat', 'number', 'plantFat'], ['snf', 'number', 'plantSnf'], ['rate', 'number', 'rate'], ['note', 'text', 'note']] },
   loan: { store: 'loans', title: 'addLoan', fields: [['date', 'date', 'date'], ['farmer', 'farmer', 'farmer'], ['amount', 'number', 'loanAmt'], ['emi', 'number', 'emi'], ['note', 'text', 'note']] },
   ptx: { store: 'ptx', title: 'addPlantTxn', fields: [['date', 'date', 'date'], ['buyer', 'text', 'buyer'], ['type', 'select', 'type', ['padvance', 'preceipt'], ''], ['amount', 'number', 'amount'], ['note', 'text', 'note']] },
+  oadv: { store: 'oadv', title: 'personAdv', fields: [['date', 'date', 'date'], ['person', 'text', 'personName'], ['type', 'select', 'type', ['otake', 'ocut'], ''], ['amount', 'number', 'amount'], ['note', 'text', 'note']] },
   stock: { store: 'stock', title: 'addStock', fields: [['date', 'date', 'date'], ['item', 'text', 'item'], ['qty', 'number', 'qty'], ['rate', 'number', 'buyRate'], ['note', 'text', 'note']] }
 };
 function nextCode() { return String(db.farmers.reduce((mx, f) => Math.max(mx, Math.floor(num(f.code))), 0) + 1); }
 function openForm(kind, rec = {}) {
   const F = FORMS[kind];
   ui.form = { kind, id: rec.id || null };
-  const d = { date: today(), ...(kind === 'product' || kind === 'stock' ? { item: t('cattleFeed') } : {}), ...((kind === 'sale' || kind === 'ptx') && !rec.id ? { buyer: [...db.sales, ...db.ptx].sort((a, b) => a.date.localeCompare(b.date)).pop()?.buyer || '' } : {}), ...(kind === 'farmer' && !rec.id ? { code: nextCode(), type: 'cow', status: 'active', joined: today() } : {}), ...rec };
+  const d = { date: today(), ...(kind === 'product' || kind === 'stock' ? { item: t('cattleFeed') } : {}), ...((kind === 'sale' || kind === 'ptx') && !rec.id ? { buyer: [...db.sales, ...db.ptx].sort((a, b) => a.date.localeCompare(b.date)).pop()?.buyer || '' } : {}), ...(kind === 'oadv' && !rec.id ? { type: 'otake', person: [...db.oadv].sort((a, b) => a.date.localeCompare(b.date)).pop()?.person || '' } : {}), ...(kind === 'farmer' && !rec.id ? { code: nextCode(), type: 'cow', status: 'active', joined: today() } : {}), ...rec };
   const field = ([k, ty, lab, opts, pre]) => {
     const v = d[k] ?? '';
     if (ty === 'photo') return `<div class="lab"><span>${esc(t(lab))}</span><div class="photo-row"><span id="phPrev">${avatar({ name: d.name, photo: v, type: d.type })}</span>
@@ -1747,7 +1766,8 @@ function openForm(kind, rec = {}) {
     if (ty === 'farmer') return `<label>${esc(t(lab))}<select name="${k}">${farmerOptions(v)}</select></label>`;
     if (ty === 'email') return `<label>${esc(t(lab))}<input name="${k}" type="email" inputmode="email" autocapitalize="none" spellcheck="false" maxlength="120" value="${esc(v)}" placeholder="name@gmail.com"></label>`;
     const extra = ty === 'number' ? ' inputmode="decimal" step="0.01" min="0" placeholder="0.00"' : ty === 'tel' ? ' inputmode="tel" maxlength="15" autocomplete="off"' : ty === 'date' ? ` max="${today()}"` : ' maxlength="80" autocomplete="off"';
-    return `<label>${esc(t(lab))}<input name="${k}" type="${ty}" value="${esc(v)}"${extra}${k === 'amount' ? ' class="big"' : ''}></label>`;
+    const names = kind === 'oadv' && k === 'person' ? `<datalist id="dlPerson">${people().map(o => `<option value="${esc(o.name)}">`).join('')}</datalist>` : '';
+    return `<label>${esc(t(lab))}<input name="${k}" type="${ty}" value="${esc(v)}"${extra}${names ? ' list="dlPerson"' : ''}${k === 'amount' ? ' class="big"' : ''}>${names}</label>`;
   };
   const FULL = new Set(['name', 'note', 'item', 'buyer', 'bankAcc', 'amount']);
   const isFull = ([k, ty]) => ty === 'photo' || ty === 'farmer' || ty === 'email' || FULL.has(k) || (ty === 'select' && kind !== 'farmer');
@@ -1779,7 +1799,8 @@ function submitForm(form) {
     if (!(v.qty > 0 && v.rate > 0)) return fail('qtyRateReq', v.qty > 0 ? 'rate' : 'qty');
     v = { date: v.date, farmer: v.farmer, type: 'feed', amount: r2(v.qty * v.rate), item: v.item || t('cattleFeed'), qty: v.qty, note: `${v.item || t('cattleFeed')} · ${v.qty} × ${money(v.rate)}` };
   }
-  if ((kind === 'txn' || kind === 'expense' || kind === 'ptx') && !(v.amount > 0)) return fail('amountReq', 'amount');
+  if (kind === 'oadv') { if (!v.person) return fail('personReq', 'person'); const same = people().find(o => personKey(o.name) === personKey(v.person)); if (same) v.person = same.name; }   // one spelling per person
+  if ((kind === 'txn' || kind === 'expense' || kind === 'ptx' || kind === 'oadv') && !(v.amount > 0)) return fail('amountReq', 'amount');
   if (kind === 'loan') { if (!v.farmer) return fail('farmerReq', 'farmer'); if (!(v.amount > 0)) return fail('amountReq', 'amount'); if (!(v.emi > 0)) return fail('amountReq', 'emi'); }
   if (kind === 'stock') { if (!v.item) return fail('itemReq', 'item'); if (!(v.qty > 0)) return fail('qtyRateReq', 'qty'); v.amount = r2(v.qty * v.rate); }
   if (kind === 'sale') { if (!(v.qty > 0 && v.rate > 0)) return fail('qtyRateReq', v.qty > 0 ? 'rate' : 'qty'); v.amount = r2(v.qty * v.rate); }
@@ -1904,7 +1925,7 @@ const ACT = {
   fp: d => { ui.fp = d.v; render(); },
   viewBillP: d => { ui.billFrom = d.from; ui.billTo = d.to; ACT.viewBill(d); },
   printFarmer: () => { const f = farmerById(ui.farmer), [a, z] = farmerPeriods(f)[ui.fp]; printHtml(billHtml(billFor(f, a, z), a, z)); },
-  addRec: d => openForm(d.kind, d.farmer ? { farmer: d.farmer } : {}),
+  addRec: d => openForm(d.kind, { ...(d.farmer ? { farmer: d.farmer } : {}), ...(d.type ? { type: d.type } : {}), ...(d.person ? { person: d.person } : {}) }),
   editRec: d => openForm(d.kind, db[FORMS[d.kind].store].find(x => x.id === d.id)),
   delRec: async () => {
     const { kind, id } = ui.form;

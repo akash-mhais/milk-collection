@@ -6,7 +6,7 @@
 const Sync = (() => {
   const AUTH_KEY = 'milkCollection.v2.auth', BASE_KEY = 'milkCollection.v2.base', LAST_UID_KEY = 'milkCollection.v2.lastUid', PORTAL_KEY = 'milkCollection.v2.portal';
   const cfg = typeof SYNC_CONFIG === 'object' && SYNC_CONFIG ? SYNC_CONFIG : {};
-  const CORE = ['farmers', 'txns', 'expenses', 'sales', 'ptx', 'loans', 'stock'];   // history ('log') has its own path, see below
+  const CORE = ['farmers', 'txns', 'expenses', 'sales', 'ptx', 'oadv', 'loans', 'stock'];   // history ('log') has its own path, see below
   const LOCAL_SETTINGS = ['theme', 'lastBackup'];   // stay on this phone only
   const CHUNK = 400;
 
@@ -140,6 +140,7 @@ const Sync = (() => {
     fa.useDeviceLanguage();
     fa.onAuthStateChanged(onUser);
     if (window.MilkNative && typeof GHand !== 'undefined') GHand.resume(tok => window.milkGoogleToken(tok));
+    if (typeof GNative !== 'undefined' && GNative.ok()) GNative.resume(tok => window.milkGoogleToken(tok));
     if (window.MilkNative) {
       nativeHandlers();
       let t0 = 0; try { t0 = +sessionStorage.getItem(G_PEND) || 0; sessionStorage.removeItem(G_PEND); } catch (e) { /* ignore */ }
@@ -173,12 +174,13 @@ const Sync = (() => {
   const G_PEND = 'milk.gPending';
   let gWait = null;
   const gDone = () => { try { sessionStorage.removeItem(G_PEND); } catch (e) { /* ignore */ } if (gWait) { clearTimeout(gWait.timer); document.removeEventListener('visibilitychange', gWait.vis); } };
+  /** Signs in to Firebase with a Google ID token. Errors here are about the token, never a wrong password: keep their real code visible. */
+  const gToken = tok => fa.signInWithCredential(firebase.auth.GoogleAuthProvider.credential(tok))
+    .catch(e => { throw /network-request-failed/.test(e && e.code) ? e : { code: 'auth/gtoken:' + String(e && e.code || e && e.message || 'error').replace(/^auth\//, '').replace(/-/g, '_').slice(0, 60) }; });
   function nativeHandlers() {
     window.milkGoogleToken = tok => {
       const w = gWait; gDone(); gWait = null;
-      // Firebase errors here are about the Google token, never a wrong password: keep their real code visible.
-      const p = fa.signInWithCredential(firebase.auth.GoogleAuthProvider.credential(tok))
-        .catch(e => { throw /network-request-failed/.test(e && e.code) ? e : { code: 'auth/gtoken:' + String(e && e.code || e && e.message || 'error').replace(/^auth\//, '').replace(/-/g, '_').slice(0, 60) }; });
+      const p = gToken(tok);
       if (w) p.then(w.res, w.rej);
       else p.catch(e => { console.error(e); const m = authMsg(e); if (m) window.dispatchEvent(new CustomEvent('milk-auth-error', { detail: { m, code: e && e.code } })); });
     };
@@ -195,7 +197,8 @@ const Sync = (() => {
     (window.MilkNative || window.MilkDesktop).googleSignIn();
   });
   async function google() {
-    if (window.MilkNative && typeof GHand !== 'undefined') { GHand.start(); window.dispatchEvent(new CustomEvent('milk-auth-wait')); return; }   // Android: sign in through Chrome
+    if (typeof GNative !== 'undefined' && GNative.ok()) return gToken(await GNative.start());   // Android app 10.3+: Google's account chooser inside the app
+    if (window.MilkNative && typeof GHand !== 'undefined') { GHand.start(); window.dispatchEvent(new CustomEvent('milk-auth-wait')); return; }   // older Android app: sign in through Chrome
     if (window.MilkNative || window.MilkDesktop) return nativeGoogle();   // phone app, or Windows app (signs in through the normal browser)
     const p = new firebase.auth.GoogleAuthProvider();
     p.setCustomParameters({ prompt: 'select_account' });
